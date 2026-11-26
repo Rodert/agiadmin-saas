@@ -1,0 +1,220 @@
+//go:build integration
+
+package httpapi_test
+
+import (
+	"agiadmin/backend/internal/app"
+	"agiadmin/backend/internal/billing"
+	"agiadmin/backend/internal/config"
+	"agiadmin/backend/internal/database"
+	"agiadmin/backend/internal/httpapi"
+	"agiadmin/backend/internal/identity"
+	"agiadmin/backend/internal/tenant"
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/redis/go-redis/v9"
+	"golang.org/x/crypto/bcrypt"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestOperatingRules(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := config.Database()
+	must(t, err)
+	pool, err := database.Connect(ctx, cfg)
+	must(t, err)
+	defer pool.Close()
+	db, err := database.ORM(pool, io.Discard)
+	must(t, err)
+	settings, err := config.ServerConfig()
+	must(t, err)
+	cache := redis.NewClient(&redis.Options{Addr: settings.RedisAddress, Password: settings.RedisPassword})
+	defer cache.Close()
+	api := httpapi.New(db, pool, cache, settings, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	tag := strconv.FormatInt(time.Now().UnixNano(), 36)
+	const pass = "test-owner-password"
+	a, err := tenant.Create(ctx, db, "ops-a-"+tag, "A", "owner", pass)
+	must(t, err)
+	b, err := tenant.Create(ctx, db, "ops-b-"+tag, "B", "owner", pass)
+	must(t, err)
+	ah, bh, ph := a.SN+"."+settings.PlatformHost, b.SN+"."+settings.PlatformHost, settings.PlatformHost
+	account := "ops-" + tag
+	hash, err := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.MinCost)
+	must(t, err)
+	_, err = pool.Exec("INSERT INTO platform_admin (account,password_hash,role) VALUES (?,?,'owner')", account, hash)
+	must(t, err)
+	call := func(method, host, path, body, login, token string, want int) []byte {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Host = host
+		r.Header.Set("Content-Type", "application/json")
+		r.RemoteAddr = "test-" + tag + ":80"
+		if login != "" {
+			r.SetBasicAuth(login, pass)
+		}
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s%s got %d want %d: %s", method, host, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	readCard := func(host string) billing.Contact {
+		var c billing.Contact
+		must(t, json.Unmarshal(call("GET", host, "/v1/refund-contact", "", "", "", 200), &c))
+		return c
+	}
+	// Browser entry and protected routes must agree even for direct links.
+	platformMenu := "/v1/admin/platform/menu"
+	tenantMenu := "/v1/admin/tenant/menu"
+	has := func(body []byte, value string, want bool) {
+		t.Helper()
+		if strings.Contains(string(body), value) != want {
+			t.Fatalf("unexpected response for %q: %s", value, body)
+		}
+	}
+	call("GET", ph, platformMenu, "", "", "", 401)
+	call("GET", ah, platformMenu, "", "owner", "", 404)
+	call("GET", ph, tenantMenu, "", account, "", 404)
+	has(call("GET", ph, platformMenu, "", account, "", 200), "image-prices", true)
+	has(call("GET", ph, fmt.Sprintf("/t/%d/v1/admin/entry", a.ID), "", "", "", 200), `"scope":"tenant"`, true)
+	menu := call("GET", ah, tenantMenu, "", "owner", "", 200)
+	has(menu, "refund-contact", true)
+	has(menu, "image-prices", false)
+	call("GET", ah, "/v1/admin/image-prices", "", "owner", "", 403)
+	call("PUT", ah, "/v1/admin/image-prices/1", `{"retail_points":"2"}`, "owner", "", 403)
+	_, err = pool.Exec("INSERT INTO tenant_admin(tenant_id,account,password_hash,role) VALUES (?,'limited',?,'staff')", a.ID, hash)
+	must(t, err)
+	call("GET", ah, tenantMenu, "", "limited", "", 401)
+	call("PUT", ah, "/v1/admin/refund-contact", "{}", "limited", "", 401)
+	old := readCard(ph)
+	defer func() { must(t, billing.SetRefundContact(ctx, db, 0, old)) }()
+	call("PUT", ph, "/v1/admin/refund-contact", `{"qr_image":"https://images.example/platform.png","wechat":"p"}`, account, "", 204)
+	if readCard(ph).Wechat != "p" || readCard(ah) != (billing.Contact{}) {
+		t.Fatal("contact scopes mixed")
+	}
+	call("PUT", ah, "/v1/admin/refund-contact", `{"wechat":"local"}`, "owner", "", 204)
+	if readCard(ah) != (billing.Contact{Wechat: "local"}) || readCard(bh) != (billing.Contact{}) {
+		t.Fatal("expected independent optional fields")
+	}
+	call("PUT", ah, "/v1/admin/refund-contact", `{"qr_image":"https://images.example/new.png"}`, "owner", "", 204)
+	if readCard(ah).Wechat != "" || readCard(ah).QRImage == "" {
+		t.Fatal("expected only QR")
+	}
+	call("PUT", ah, "/v1/admin/refund-contact", "{}", "owner", "", 204)
+	if readCard(ah) != (billing.Contact{}) {
+		t.Fatal("cleared card contains text or an image")
+	}
+	call("PUT", ph, "/v1/admin/refund-contact", "{}", "owner", "", 401)
+	ua, err := identity.Register(ctx, db, a.ID, "customer", pass)
+	must(t, err)
+	token, err := identity.Login(ctx, db, settings.TokenKey, a.ID, "customer", pass)
+	must(t, err)
+	must(t, app.EnableImage(ctx, db, a.SN))
+	insert := func(q string, args ...any) int64 {
+		t.Helper()
+		r, e := pool.Exec(q, args...)
+		must(t, e)
+		id, e := r.LastInsertId()
+		must(t, e)
+		return id
+	}
+	channel := insert("INSERT INTO channel (code,app_code,provider_type,endpoint,secret_ref) VALUES (?,'image','test','local','test')", tag)
+	spec := insert("INSERT INTO channel_spec (channel_id,spec_code,model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity) VALUES (?,'one','M','call',1,'points',3,5,4)", channel)
+	path := fmt.Sprintf("/v1/admin/image-prices/%d", spec)
+	call("PUT", ph, path, `{"supply_points":"4","retail_points":"8"}`, account, "", 204)
+	call("PUT", ah, path, `{"supply_points":"1","retail_points":"1"}`, "owner", "", 400)
+	call("PUT", ah, path, `{"retail_points":"0"}`, "owner", "", 204)
+	has(call("GET", ah, tenantMenu, "", "owner", "", 200), "image-prices", true)
+	tenantPrices := call("GET", ah, "/v1/admin/image-prices", "", "owner", "", 200)
+	has(tenantPrices, "supply_points", false)
+	has(tenantPrices, `"retail_points":"0.0000"`, true)
+	has(call("GET", ph, "/v1/admin/image-prices", "", account, "", 200), `"supply_points":"4.0000"`, true)
+	_, err = pool.Exec("UPDATE tenant_app SET expires_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND app_code='image'", a.ID)
+	must(t, err)
+	has(call("GET", ah, tenantMenu, "", "owner", "", 200), "image-prices", false)
+	call("PUT", ah, path, `{"retail_points":"2"}`, "owner", "", 403)
+	_, err = pool.Exec("UPDATE tenant_app SET expires_at=NULL WHERE tenant_id=? AND app_code='image'", a.ID)
+	must(t, err)
+	prices := call("GET", ah, "/v1/image-prices", "", "", token, 200)
+	var items []billing.ImagePrice
+	must(t, json.Unmarshal(prices, &items))
+	find := func(items []billing.ImagePrice) string {
+		for _, x := range items {
+			if x.SpecID == spec {
+				return x.Retail
+			}
+		}
+		return ""
+	}
+	other, err := billing.ImagePrices(ctx, db, b.ID)
+	must(t, err)
+	if find(items) != "0.0000" || find(other) != "8.0000" || strings.Contains(string(prices), "supply") {
+		t.Fatalf("incorrect public quote")
+	}
+	merchant := insert("INSERT INTO payment_merchant (owner_type,owner_id,channel,merchant_no,credential_ref) VALUES ('platform',0,'test',?,'test')", tag)
+	intent := insert("INSERT INTO payment_intent (tenant_id,pay_no,order_type,order_no,merchant_id,channel,amount_minor,expires_at) VALUES (?,?,'recharge',?,?,'test',10000,NOW())", a.ID, tag, tag, merchant)
+	receipt := insert("INSERT INTO payment_receipt (tenant_id,channel,merchant_id,transaction_id,intent_id,paid_minor,currency,paid_at,state) VALUES (?,'test',?,?,?,10000,'CNY',NOW(),'confirmed')", a.ID, merchant, tag, intent)
+	pkg := insert("INSERT INTO recharge_package (tenant_id,package_code,price_minor,grant_points) VALUES (?,'r',10000,100)", a.ID)
+	insert("INSERT INTO recharge_order (tenant_id,user_id,order_no,package_id,price_snapshot,grant_points,settlement_snapshot,amount_minor,receipt_id,state) VALUES (?,?,?,?,JSON_OBJECT(),100,JSON_OBJECT(),10000,?,'paid')", a.ID, ua.ID, tag, pkg, receipt)
+	update := func(points, frozen int) {
+		t.Helper()
+		_, e := pool.Exec("UPDATE user SET available_points=?,frozen_points=? WHERE id=?", points, frozen, ua.ID)
+		must(t, e)
+	}
+	balance := func() string { val, e := billing.UserBalance(ctx, db, a.ID, ua.ID); must(t, e); return val.Available }
+	update(12, 0)
+	in := billing.ManualRefund{RefundNo: "r1-" + tag, ReceiptID: receipt, AmountMinor: 4000, PayerRef: "demo", ProofRef: "p1-" + tag}
+	body := func() string { data, e := json.Marshal(in); must(t, e); return string(data) }
+	refundPath := "/v1/admin/refund-records"
+	call("POST", bh, refundPath, body(), "owner", "", 404)
+	call("POST", ah, refundPath, body(), "owner", "", 200)
+	if balance() != "0.0000" {
+		t.Fatal("refund did not clear available points")
+	}
+	call("GET", ah, "/v1/me", "", "", token, 200)
+	update(9, 0)
+	call("POST", ah, refundPath, body(), "owner", "", 200)
+	if balance() != "9.0000" {
+		t.Fatal("retry cleared new credit")
+	}
+	in.RefundNo = "r2-" + tag
+	call("POST", ah, refundPath, body(), "owner", "", 409)
+	in.AmountMinor = 6001
+	in.ProofRef = "p2-" + tag
+	call("POST", ah, refundPath, body(), "owner", "", 409)
+	in.AmountMinor = 6000
+	in.Ban = true
+	update(9, 3)
+	platformPath := fmt.Sprintf("/v1/admin/tenants/%d/refund-records", a.ID)
+	pending := call("POST", ph, platformPath, body(), account, "", 200)
+	if !strings.Contains(string(pending), "pending") || balance() != "9.0000" {
+		t.Fatal("expected pending closeout")
+	}
+	call("GET", ah, "/v1/me", "", "", token, 401)
+	update(12, 0)
+	call("POST", ph, platformPath, body(), account, "", 200)
+	if balance() != "12.0000" {
+		t.Fatal("passive retry cleared pending refund")
+	}
+	in.FinishPending = true
+	call("POST", ph, platformPath, body(), account, "", 200)
+	if balance() != "0.0000" {
+		t.Fatal("expected explicit closeout")
+	}
+	var count int
+	must(t, pool.QueryRow("SELECT COUNT(*) FROM point_log WHERE tenant_id=? AND account_id=? AND source_type='manual_refund'", a.ID, ua.ID).Scan(&count))
+	if count != 2 {
+		t.Fatalf("expected 2 clearing entries, got %d", count)
+	}
+}
