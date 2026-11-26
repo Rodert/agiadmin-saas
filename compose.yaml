@@ -1,0 +1,62 @@
+services:
+  mysql:
+    extends:
+      file: backend/compose.yaml
+      service: mysql
+  redis:
+    extends:
+      file: backend/compose.yaml
+      service: redis
+
+  migrate:
+    build: ./backend
+    command: ["migrate"]
+    environment: &database
+      MYSQL_HOST: mysql
+      MYSQL_DATABASE: agiadmin
+      MYSQL_USER: agiadmin
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?run ./scripts/dev-up.sh first}
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  api:
+    build: ./backend
+    command: ["serve"]
+    environment:
+      <<: *database
+      REDIS_HOST: redis
+      HTTP_ADDR: 0.0.0.0:8080
+      PLATFORM_HOST: ${PLATFORM_HOST:-localhost}
+      TOKEN_SECRET: ${TOKEN_SECRET:?run ./scripts/dev-up.sh first}
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  frontend:
+    build: ./frontend
+    environment:
+      API_TARGET: http://api:8080
+    volumes:
+      - ./frontend/src:/app/src:ro
+      - ./frontend/index.html:/app/index.html:ro
+      - ./frontend/vite.config.js:/app/vite.config.js:ro
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5173}:5173"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5173/platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  mysql_data:

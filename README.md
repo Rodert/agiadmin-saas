@@ -17,59 +17,36 @@
 
 HTTP 层确定租户和用户，再把这两个 ID 交给业务包。业务包接收 context 和 GORM 连接，直接操作本域的表。一次开站或注册所需的写入共用一个本地事务。访问日志带请求 ID、方法、路径、状态和耗时，数据库日志记录慢查询和错误并隐藏绑定参数。
 
-## 本地启动
+## Docker Compose 调试
 
-准备 Go 1.25 或更高版本和带 Compose 的 Docker。以下命令在同一个终端执行。从根目录进入后端，首次生成本机配置。
-
-```sh
-cd backend
-umask 077
-if [ ! -e .env ]; then
-  {
-    echo "MYSQL_PASSWORD=$(openssl rand -hex 24)"
-    echo "MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)"
-    echo "TOKEN_SECRET=$(openssl rand -hex 32)"
-  } > .env
-fi
-set -a
-. ./.env
-set +a
-docker compose up -d --wait
-go run ./cmd/agiadmin migrate
-```
-
-手工开一个演示租户，根管理员密码从环境读取。相同参数可重复执行。新站有长期免费会员方案，应用权限初始为空。
+启动 Docker（含 Compose v2），在仓库根目录执行下列命令。脚本使用系统的 `sh` 和 `openssl`，Go 编译、npm 安装和 Vite 开发服务都在容器内执行。首次运行会生成仅当前用户可读的根目录 `.env`，后续启动复用其中的密码。
 
 ```sh
-read -rs -p "本站管理员密码（8–72 字节） " TENANT_ADMIN_PASSWORD
-export TENANT_ADMIN_PASSWORD
-go run ./cmd/agiadmin create-tenant -sn demo -name 演示站 -admin owner
-unset TENANT_ADMIN_PASSWORD
-go run ./cmd/agiadmin enable-image -sn demo
-go run ./cmd/agiadmin serve
+./scripts/dev-up.sh --demo
 ```
 
-默认监听 `127.0.0.1:8080`，平台域名为 `localhost`。在另一终端查看站点信息。
+| 入口 | 地址 | 账号 | 根目录 `.env` 中的密码字段 |
+| --- | --- | --- | --- |
+| 平台后台 | `http://localhost:5173/platform` | `owner` | `PLATFORM_ADMIN_PASSWORD` |
+| 演示租户 | `http://demo.localhost:5173/tenant` | `owner` | `TENANT_ADMIN_PASSWORD` |
+| API 就绪检查 | `http://localhost:8080/health/ready` | | |
+
+也可以在 `http://localhost:5173/tenant` 输入开站时输出的租户 ID。两个后台都能查看模型定价、保存退款联系方式。演示规格每次生成默认供货 3 积分、零售 5 积分，用于调试改价。真实模型调用仍在实施清单中。
+
+日常启动用 `./scripts/dev-up.sh`。带 `--demo` 会创建演示账号、开通演示站的生图权限并补齐示例规格。调试时的价格覆盖和联系方式保存在 MySQL 命名卷中。默认端口只监听本机，在根目录 `.env` 可通过 `WEB_PORT`、`API_PORT`、`MYSQL_PORT`、`REDIS_PORT` 调整宿主机端口。
 
 ```sh
-curl -fsS http://127.0.0.1:8080/health/ready
-curl -fsS -H 'Host: demo.localhost' http://127.0.0.1:8080/v1/site
+docker compose ps -a                    # 查看四个常驻服务和一次性迁移结果
+docker compose logs -f api frontend     # 查看接口与前端日志
+docker compose up -d --build --wait     # 修改 Go、SQL 迁移或依赖后重建
+docker compose down                    # 停止调试，保留数据库卷
 ```
 
-可通过 `HTTP_ADDR`、`PLATFORM_HOST`、`MYSQL_HOST`、`MYSQL_PORT`、`MYSQL_DATABASE`、`MYSQL_USER`、`MYSQL_TLS`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD` 接已有服务。Compose 用于本地开发，数据库及 Redis 端口仅映射到回环地址。部署多个环境时给每个环境独立的数据库、Redis 和令牌密钥。
+前端源码挂载到 Vite 容器，编辑 `frontend/src` 可热更新。前端通过容器网络里的 `API_TARGET` 转发 API 并保留原始 Host。MySQL 就绪后，独立的 `migrate` 服务执行数据库迁移，成功退出后 API 启动。Go 服务通过环境变量连接 MySQL 和 Redis。`backend/compose.yaml` 也可单独启动数据库和缓存，供已有本机 Go 开发环境使用。
 
 ## 网页管理后台
 
-启动 Go 服务后，在另一个终端从仓库根目录执行以下命令。构建版本固定在 `frontend/.nvmrc`，依赖使用同目录的 `package-lock.json`。
-
-```sh
-cd frontend
-nvm install
-npm ci
-npm run dev
-```
-
-打开 `http://localhost:5173/platform` 使用平台管理员账号。租户管理员可走 `http://demo.localhost:5173/tenant`，也可在 `http://localhost:5173/tenant` 输入租户 ID，进入 `/t/{id}/tenant`。已验证的独立域名使用同一套 `/tenant` 页面。管理员凭据仅保存在当前页面内存中，刷新后需重新登录。
+管理员凭据仅保存在当前页面内存中，刷新后需重新登录。
 
 `src/layout/AdminLayout.vue` 接收菜单、标题和内容插槽。`src/views` 放业务页，平台和租户共用 `src/components/CrudTable.vue`。新业务页在 `src/main.js` 注册路由，并在 Go 菜单和业务接口中接入其授权条件。当前后台支持编辑每次生成的模型规格价格及退款联系方式。
 
@@ -91,7 +68,7 @@ npm run dev
 
 ## 运营接口
 
-平台管理员在平台根域名操作，租户的 owner 在本站域名或平台的租户路径操作。运营管理接口使用对应管理员的 HTTP Basic 认证，写入时传 `application/json`，线上通过 HTTPS 访问。首次创建平台管理员时从环境变量 `PLATFORM_ADMIN_PASSWORD` 读取密码，运行 `go run ./cmd/agiadmin create-platform-admin -account owner`。租户使用开站时创建的 owner。
+平台管理员在平台根域名操作，租户的 owner 在本站域名或平台的租户路径操作。运营管理接口使用对应管理员的 HTTP Basic 认证，写入时传 `application/json`，线上通过 HTTPS 访问。首次创建平台管理员时从环境变量 `PLATFORM_ADMIN_PASSWORD` 读取密码，可运行 `docker compose exec -e PLATFORM_ADMIN_PASSWORD api agiadmin create-platform-admin -account owner`。租户使用开站时创建的 owner。
 
 | 请求 | 用法 |
 | --- | --- |
