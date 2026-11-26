@@ -83,8 +83,16 @@ func Login(ctx context.Context, db *gorm.DB, key []byte, tenantID int64, account
 		return "", err
 	}
 	digest := sha256.Sum256([]byte(raw))
-	err = db.WithContext(ctx).Exec("INSERT INTO auth_session (tenant_id,principal_type,principal_id,token_hash,expires_at) VALUES (?,'user',?,?,?)", tenantID, user.ID, digest[:], exp).Error
-	return raw, err
+	// The account may have been disabled while the password was being verified.
+	result := db.WithContext(ctx).Exec(`INSERT INTO auth_session (tenant_id,principal_type,principal_id,token_hash,expires_at)
+ SELECT tenant_id,'user',id,?,? FROM user WHERE tenant_id=? AND id=? AND status='active' AND password_hash=? FOR SHARE`, digest[:], exp, tenantID, user.ID, user.PasswordHash)
+	if result.Error != nil {
+		return "", result.Error
+	}
+	if result.RowsAffected != 1 {
+		return "", ErrInvalid
+	}
+	return raw, nil
 }
 
 func Authenticate(ctx context.Context, db *gorm.DB, key []byte, tenantID int64, raw string) (User, error) {

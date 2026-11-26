@@ -34,7 +34,10 @@ owners=$(echo "SELECT COUNT(*) FROM platform_admin WHERE account='owner'" | mysq
 if [ "$owners" = 0 ]; then
   docker compose exec -T -e PLATFORM_ADMIN_PASSWORD api agiadmin create-platform-admin -account owner
 fi
-docker compose exec -T -e TENANT_ADMIN_PASSWORD api agiadmin create-tenant -sn demo -name 演示站 -admin owner
+tenants=$(echo "SELECT COUNT(*) FROM tenant WHERE sn='demo'" | mysql_query)
+if [ "$tenants" = 0 ]; then
+  docker compose exec -T -e TENANT_ADMIN_PASSWORD api agiadmin create-tenant -sn demo -name 演示站 -admin owner
+fi
 docker compose exec -T api agiadmin enable-image -sn demo
 
 mysql_query <<'SQL'

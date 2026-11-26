@@ -37,3 +37,16 @@ form .el-input { --el-input-height: 40px; }
 @media (max-width: 720px) {
   .panel { min-width: 0; }
 }
+
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 14px; margin-bottom: 24px; }
+.metric { border: 1px solid #dce4df; border-radius: 10px; background: white; padding: 20px 24px; }
+.metric span, .pagination span { color: #536960; font-size: 14px; }
+.metric strong { display: block; font-size: 32px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.panel-head h2 { margin: 0; font-size: 17px; }
+.directory-tools, .query, .pagination { display: flex; gap: 10px; align-items: center; }
+.directory-tools { justify-content: space-between; margin-bottom: 18px; flex-wrap: wrap; }
+.query { max-width: 100%; }
+.pagination { justify-content: flex-end; margin-top: 20px; flex-wrap: wrap; }
+.pagination span { margin-right: auto; }
+form select { height: 40px; border: 1px solid #c8d4cf; border-radius: 4px; background: #fff; padding: 0 10px; }
+.el-table .cell > a { margin-right: 8px; }

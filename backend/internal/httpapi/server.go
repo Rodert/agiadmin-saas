@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agiadmin/backend/internal/admin"
 	"agiadmin/backend/internal/billing"
 	"context"
 	"crypto/rand"
@@ -118,9 +119,9 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		code, msg = 404, "not_found"
 	case errors.Is(err, identity.ErrInvalid):
 		code, msg = 401, "invalid_credentials"
-	case errors.Is(err, billing.ErrConflict):
+	case errors.Is(err, billing.ErrConflict), errors.Is(err, tenant.ErrAssigned), errors.Is(err, admin.ErrSelf):
 		code, msg = 409, "conflict"
-	case errors.Is(err, billing.ErrInput), errors.Is(err, identity.ErrInput):
+	case errors.Is(err, billing.ErrInput), errors.Is(err, identity.ErrInput), errors.Is(err, tenant.ErrDetails):
 		code, msg = 400, "invalid_input"
 	case errors.As(err, &mysqlErr) && mysqlErr.Number == 1062:
 		code, msg = 409, "already_exists"

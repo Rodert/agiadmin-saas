@@ -20,17 +20,22 @@ type credentials struct {
 
 // Set the expiry atomically so a process exit cannot leave a permanent limit.
 var attempts = redis.NewScript(`
+if ARGV[1]=="check" then return tonumber(redis.call("GET",KEYS[1]) or "0")+1 end
 local count=redis.call("INCR",KEYS[1])
 if count==1 then redis.call("EXPIRE",KEYS[1],60) end
 return count`)
 
 func (s *server) allowAttempts(w http.ResponseWriter, r *http.Request, scope int64, action string) bool {
+	return s.checkAttempts(w, r, scope, action, "increment")
+}
+
+func (s *server) checkAttempts(w http.ResponseWriter, r *http.Request, scope int64, action, mode string) bool {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr
 	}
 	key := fmt.Sprintf("agi:auth:%d:%s:%s", scope, action, ip)
-	n, err := attempts.Run(r.Context(), s.redis, []string{key}).Int()
+	n, err := attempts.Run(r.Context(), s.redis, []string{key}, mode).Int()
 	if err != nil {
 		s.log.Error("rate_limit_unavailable", "request_id", w.Header().Get("X-Request-ID"), "error", err)
 		reply(w, 503, map[string]string{"error": "temporarily_unavailable"})

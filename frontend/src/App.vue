@@ -53,7 +53,7 @@ function enterTenant() {
 <template>
   <AdminLayout v-if="session" :name="site.name" :area="areaName" :account="session.account"
     :items="session.items" :base="base" :title="selected?.label || '页面不可用'" @logout="signOut">
-    <RouterView v-if="selected" :scope="entry" />
+    <RouterView v-if="selected" :key="selected.key" :scope="entry" @brand-updated="name => site.name = name" />
     <div v-else class="panel">请从菜单选择当前账号可访问的页面。</div>
   </AdminLayout>
 

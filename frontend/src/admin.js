@@ -8,6 +8,7 @@ const messages = {
   401: '请重新输入管理员账号和密码。',
   403: '当前账号或站点没有此项权限。',
   404: '找不到该站点或记录。',
+  409: '记录已存在或操作与当前状态冲突。',
   429: '操作过于频繁，请稍后再试。',
 }
 
@@ -43,10 +44,12 @@ export async function signIn(account, password) {
   const menu = await request('admin/' + entry + '/menu', { auth })
   if (menu.scope !== entry) throw new Error('账号与后台入口不匹配。')
   authorization = auth
-  session.value = { account, items: menu.items }
+  session.value = { account, role: menu.role, items: menu.items }
 }
 
 export const loadContact = () => request('refund-contact', { auth: '' })
 export const saveContact = (card) => request('admin/refund-contact', { method: 'PUT', body: card })
 export const loadPrices = () => request('admin/image-prices')
 export const savePrice = (id, values) => request('admin/image-prices/' + id, { method: 'PUT', body: values })
+
+export const management = (path, method = 'GET', body) => request('admin/' + path, { method, body })

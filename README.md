@@ -31,7 +31,7 @@ HTTP 层确定租户和用户，再把这两个 ID 交给业务包。业务包�
 | 演示租户 | `http://demo.localhost:5173/tenant` | `owner` | `TENANT_ADMIN_PASSWORD` |
 | API 就绪检查 | `http://localhost:8080/health/ready` | | |
 
-也可以在 `http://localhost:5173/tenant` 输入开站时输出的租户 ID。两个后台都能查看模型定价、保存退款联系方式。演示规格每次生成默认供货 3 积分、零售 5 积分，用于调试改价。真实模型调用仍在实施清单中。
+也可以在 `http://localhost:5173/tenant` 输入开站时输出的租户 ID。平台工作台可以开站、启停租户及授予生图权限。租户工作台可以管理本站用户、设置站点资料。两端均支持管理员管理、修改本人密码、模型定价和退款联系方式。演示规格每次生成默认供货 3 积分、零售 5 积分，用于调试改价。真实模型调用仍在实施清单中。
 
 日常启动用 `./scripts/dev-up.sh`。带 `--demo` 会创建演示账号、开通演示站的生图权限并补齐示例规格。调试时的价格覆盖和联系方式保存在 MySQL 命名卷中。默认端口只监听本机，在根目录 `.env` 可通过 `WEB_PORT`、`API_PORT`、`MYSQL_PORT`、`REDIS_PORT` 调整宿主机端口。
 
@@ -48,7 +48,7 @@ docker compose down                    # 停止调试，保留数据库卷
 
 管理员凭据仅保存在当前页面内存中，刷新后需重新登录。
 
-`src/layout/AdminLayout.vue` 接收菜单、标题和内容插槽。`src/views` 放业务页，平台和租户共用 `src/components/CrudTable.vue`。新业务页在 `src/main.js` 注册路由，并在 Go 菜单和业务接口中接入其授权条件。当前后台支持编辑每次生成的模型规格价格及退款联系方式。
+`src/layout/AdminLayout.vue` 接收菜单、标题和内容插槽。`src/views` 放业务页，平台和租户共用 `src/components/CrudTable.vue`。新业务页在 `src/main.js` 注册路由，并在 Go 菜单和业务接口中接入其授权条件。管理员采用负责人和看板查看员两个固定角色。看板查看员可查看本入口汇总和修改本人密码。负责人还可管理本入口的数据、账号和设置。
 
 开发代理通过 `API_TARGET` 指定 Go 地址，默认 `http://127.0.0.1:8080`。生产执行 `npm run build` 后部署 `frontend/dist`，静态资源从 `/assets/` 提供，后台页面及其子路径回退到 `index.html`。`/v1/*` 和 `/t/{id}/v1/*` 转发到 Go 并保留原始 Host 和路径。生产入口使用 HTTPS。
 
@@ -72,8 +72,13 @@ docker compose down                    # 停止调试，保留数据库卷
 
 | 请求 | 用法 |
 | --- | --- |
+| `GET /v1/admin/overview` | 工作台实时汇总，租户只统计本站用户、任务和管理员 |
+| `GET/POST /v1/admin/tenants`、`PUT /v1/admin/tenants/{id}/status`、`PUT /v1/admin/tenants/{sn}/image-grant` | 平台负责人查询、开站、启停站点及开通或收回生图授权 |
+| `GET/POST /v1/admin/users`、`PUT /v1/admin/users/{id}/status` | 站主查询、新增、启停本站用户。停用时撤销已有用户会话 |
+| `GET/POST /v1/admin/admins`、`PUT /v1/admin/admins/{id}/status` | 负责人管理本入口管理员。三个列表均支持 `q` 搜索和 `page` 翻页，每页 20 条 |
+| `GET/PUT /v1/admin/site-settings`、`PUT /v1/admin/security` | 站主维护本站名称及联系方式。管理员通过账号安全页修改本人密码后重新登录 |
 | `GET /v1/admin/entry` | 公开返回入口的 `scope` 和站点名称，供登录页展示 |
-| `GET /v1/admin/platform/menu`、`GET /v1/admin/tenant/menu` | 在对应入口验证 owner 后返回菜单。租户的生图定价要求平台应用有效、本站已获授权、已营业且在有效期内 |
+| `GET /v1/admin/platform/menu`、`GET /v1/admin/tenant/menu` | 在对应入口验证管理员并按角色返回菜单。租户的生图定价要求平台应用有效、本站已获授权、已营业且在有效期内 |
 | `GET /v1/admin/image-prices` | 平台 owner 查看供货价与零售价，开通生图的租户 owner 查看本站生效零售价。规格 ID 与积分按字符串返回；写入定价时重新检查授权 |
 | `GET /v1/refund-contact` | 公开返回当前入口的 `qr_image` 和 `wechat`。空配置返回两个空字符串，客户端只渲染有值的图片或联系文字 |
 | `PUT /v1/admin/refund-contact` | 整体保存当前入口的两项资料。二维码可填本站绝对路径或 HTTPS 图片地址，微信号填纯文本。提交 `{}` 可清空。平台与各租户资料独立 |

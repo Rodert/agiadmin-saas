@@ -19,13 +19,16 @@ type Site struct {
 	Name string `json:"name"`
 }
 
+var ErrDetails = errors.New("invalid site code, site name, administrator or password (8–72 bytes)")
+var ErrAssigned = errors.New("site code is already assigned, check the original provisioning details")
+
 var slug = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
 // Create provisions a site, its root administrator and its free plan atomically.
 func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string) (Site, error) {
 	site := Site{SN: sn, Name: name}
 	if !slug.MatchString(sn) || strings.TrimSpace(name) == "" || len(name) > 120 || strings.TrimSpace(account) == "" || len(account) > 100 || len(password) < 8 || len(password) > 72 {
-		return Site{}, errors.New("invalid site code, site name, administrator or password (8–72 bytes)")
+		return Site{}, ErrDetails
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -47,7 +50,7 @@ func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string
 				Where("t.sn=? AND t.name=? AND a.account=? AND a.role='owner'", sn, name, account).
 				Take(&existing).Error
 			if err != nil || bcrypt.CompareHashAndPassword([]byte(existing.PasswordHash), []byte(password)) != nil {
-				return errors.New("site code is already assigned, check the original provisioning details")
+				return ErrAssigned
 			}
 			site = existing.Site
 			return nil

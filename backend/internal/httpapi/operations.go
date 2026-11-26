@@ -43,36 +43,42 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 		reply(w, 200, map[string]string{"scope": area, "name": name})
 	})
 
-	protect := func(feature string, handler func(http.ResponseWriter, *http.Request, int64, int64)) http.HandlerFunc {
+	protect := func(feature string, handler adminHandler) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			scopeID := scope(r)
-			if !s.allowAttempts(w, r, scopeID, "admin") {
+			if !s.checkAttempts(w, r, scopeID, "admin", "check") {
 				return
+			}
+			deny := func() {
+				if s.allowAttempts(w, r, scopeID, "admin") {
+					s.fail(w, r, identity.ErrInvalid)
+				}
 			}
 			account, password, ok := r.BasicAuth()
 			if !ok {
-				s.fail(w, r, identity.ErrInvalid)
+				deny()
 				return
 			}
 			query := s.db.WithContext(r.Context()).Table("platform_admin")
 			if !platform {
 				query = s.db.WithContext(r.Context()).Table("tenant_admin").Where("tenant_id=?", scopeID)
 			}
-			var admin struct {
-				ID           int64
-				PasswordHash string
-			}
-			err := query.Where("account=? AND role='owner' AND status='active'", account).Take(&admin).Error
+			var actor adminActor
+			err := query.Where("account=? AND role IN ('owner','viewer') AND status='active'", account).Take(&actor).Error
 			if err == gorm.ErrRecordNotFound {
-				s.fail(w, r, identity.ErrInvalid)
+				deny()
 				return
 			}
 			if err != nil {
 				s.fail(w, r, err)
 				return
 			}
-			if bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(password)) != nil {
-				s.fail(w, r, identity.ErrInvalid)
+			if bcrypt.CompareHashAndPassword([]byte(actor.PasswordHash), []byte(password)) != nil {
+				deny()
+				return
+			}
+			if actor.Role == "viewer" && feature != "menu" && feature != "overview" && feature != "security" {
+				reply(w, 403, map[string]string{"error": "forbidden"})
 				return
 			}
 			media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -91,27 +97,33 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 					return
 				}
 			}
-			handler(w, r, scopeID, admin.ID)
+			handler(w, r, scopeID, actor)
 		}
 	}
-	mux.HandleFunc("GET /v1/admin/"+area+"/menu", protect("", func(w http.ResponseWriter, r *http.Request, scopeID, _ int64) {
-		type item struct {
-			Key   string `json:"key"`
-			Label string `json:"label"`
+	s.management(mux, platform, protect)
+	mux.HandleFunc("GET /v1/admin/"+area+"/menu", protect("menu", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
+		items := []menuItem{{"overview", "工作台"}}
+		if actor.Role == "owner" {
+			if platform {
+				items = append(items, menuItem{"tenants", "租户管理"})
+			} else {
+				items = append(items, menuItem{"users", "用户管理"}, menuItem{"site-settings", "站点设置"})
+			}
+			items = append(items, menuItem{"admins", "管理员管理"})
+			enabled, err := app.ImageEnabled(r.Context(), s.db, scopeID)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			if enabled {
+				items = append(items, menuItem{"image-prices", "模型定价"})
+			}
+			items = append(items, menuItem{"refund-contact", "退款联系方式"})
 		}
-		enabled, err := app.ImageEnabled(r.Context(), s.db, scopeID)
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		items := []item{}
-		if enabled {
-			items = append(items, item{"image-prices", "模型定价"})
-		}
-		items = append(items, item{"refund-contact", "退款联系方式"})
-		reply(w, 200, map[string]any{"scope": area, "role": "owner", "items": items})
+		items = append(items, menuItem{"security", "账号安全"})
+		reply(w, 200, map[string]any{"scope": area, "role": actor.Role, "items": items})
 	}))
-	mux.HandleFunc("GET /v1/admin/image-prices", protect("image-prices", func(w http.ResponseWriter, r *http.Request, scopeID, _ int64) {
+	mux.HandleFunc("GET /v1/admin/image-prices", protect("image-prices", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 		prices, err := billing.AdminImagePrices(r.Context(), s.db, scopeID)
 		if err != nil {
 			s.fail(w, r, err)
@@ -119,7 +131,7 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 		}
 		reply(w, 200, prices)
 	}))
-	mux.HandleFunc("PUT /v1/admin/refund-contact", protect("refund-contact", func(w http.ResponseWriter, r *http.Request, scopeID, adminID int64) {
+	mux.HandleFunc("PUT /v1/admin/refund-contact", protect("refund-contact", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
 		var card billing.Contact
 		if !s.decode(w, r, &card) {
 			return
@@ -128,10 +140,10 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 			s.fail(w, r, err)
 			return
 		}
-		s.log.Info("refund_contact_updated", "scope_id", scopeID, "admin_id", adminID)
+		s.log.Info("refund_contact_updated", "scope_id", scopeID, "admin_id", actor.ID)
 		w.WriteHeader(204)
 	}))
-	mux.HandleFunc("PUT /v1/admin/image-prices/{spec}", protect("image-prices", func(w http.ResponseWriter, r *http.Request, scopeID, adminID int64) {
+	mux.HandleFunc("PUT /v1/admin/image-prices/{spec}", protect("image-prices", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
 		spec, err := strconv.ParseInt(r.PathValue("spec"), 10, 64)
 		if err != nil || spec <= 0 {
 			s.fail(w, r, billing.ErrInput)
@@ -145,14 +157,14 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 			s.fail(w, r, err)
 			return
 		}
-		s.log.Info("image_price_updated", "scope_id", scopeID, "admin_id", adminID, "spec_id", spec)
+		s.log.Info("image_price_updated", "scope_id", scopeID, "admin_id", actor.ID, "spec_id", spec)
 		w.WriteHeader(204)
 	}))
 	path := "POST /v1/admin/refund-records"
 	if platform {
 		path = "POST /v1/admin/tenants/{tenant}/refund-records"
 	}
-	mux.HandleFunc(path, protect("refund-records", func(w http.ResponseWriter, r *http.Request, scopeID, adminID int64) {
+	mux.HandleFunc(path, protect("refund-records", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
 		actorType := "tenant_admin"
 		if platform {
 			id, err := strconv.ParseInt(r.PathValue("tenant"), 10, 64)
@@ -167,12 +179,12 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 		if !s.decode(w, r, &in) {
 			return
 		}
-		result, err := billing.RecordRefund(r.Context(), s.db, scopeID, adminID, actorType, in)
+		result, err := billing.RecordRefund(r.Context(), s.db, scopeID, actor.ID, actorType, in)
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		s.log.Info("manual_refund_recorded", "tenant_id", scopeID, "operator_type", actorType, "operator_id", adminID, "refund_no", result.RefundNo, "account_action", result.AccountAction)
+		s.log.Info("manual_refund_recorded", "tenant_id", scopeID, "operator_type", actorType, "operator_id", actor.ID, "refund_no", result.RefundNo, "account_action", result.AccountAction)
 		reply(w, 200, result)
 	}))
 }
