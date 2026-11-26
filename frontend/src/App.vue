@@ -1,0 +1,95 @@
+<script setup>
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElButton, ElInput } from 'element-plus'
+import { base, entry, loadEntry, session, signIn, signOut } from './admin'
+import AdminLayout from './layout/AdminLayout.vue'
+
+const route = useRoute()
+const router = useRouter()
+const site = ref(null)
+const account = ref('')
+const password = ref('')
+const tenantId = ref('')
+const busy = ref(false)
+const error = ref('')
+const supported = ['platform', 'tenant'].includes(entry)
+const areaName = entry === 'platform' ? '平台后台' : '租户后台'
+const selected = computed(() => session.value?.items.find(item => route.path === base + '/' + item.key))
+
+watch([session, () => route.path], () => {
+  if (session.value && [base, base + '/'].includes(route.path)) {
+    const first = session.value.items[0]
+    if (first) router.replace(base + '/' + first.key)
+  }
+})
+watch([site, selected], () => {
+  document.title = [selected.value?.label, site.value?.name || areaName, 'AGI Admin'].filter(Boolean).join(' · ')
+})
+
+async function identify() {
+  error.value = ''
+  try {
+    site.value = await loadEntry()
+  } catch (e) { error.value = e.message }
+}
+onMounted(() => { if (supported) identify() })
+
+async function login() {
+  busy.value = true
+  error.value = ''
+  try {
+    await signIn(account.value.trim(), password.value)
+    password.value = ''
+  } catch (e) { error.value = e.message }
+  finally { busy.value = false }
+}
+
+function enterTenant() {
+  if (/^[1-9]\d*$/.test(tenantId.value)) location.assign('/t/' + tenantId.value + '/tenant')
+}
+</script>
+
+<template>
+  <AdminLayout v-if="session" :name="site.name" :area="areaName" :account="session.account"
+    :items="session.items" :base="base" :title="selected?.label || '页面不可用'" @logout="signOut">
+    <RouterView v-if="selected" :scope="entry" />
+    <div v-else class="panel">请从菜单选择当前账号可访问的页面。</div>
+  </AdminLayout>
+
+  <main v-else class="entry-page">
+    <section class="entry-card">
+      <div class="brand"><span class="mark" aria-hidden="true"></span> AGI Admin</div>
+      <template v-if="!supported">
+        <h1>管理后台</h1>
+        <div class="choices"><a href="/platform">平台入口</a><a href="/tenant">租户入口</a></div>
+      </template>
+      <template v-else-if="!site">
+        <h1>{{ areaName }}</h1>
+        <p role="status">{{ error || '正在读取站点…' }}</p>
+        <ElButton v-if="error" @click="identify">重试</ElButton>
+      </template>
+      <template v-else-if="site.scope !== entry">
+        <h1>{{ areaName }}</h1>
+        <form v-if="entry === 'tenant'" @submit.prevent="enterTenant">
+          <label for="tenant-id">租户 ID</label>
+          <ElInput id="tenant-id" v-model="tenantId" required pattern="[1-9][0-9]*" inputmode="numeric" />
+          <ElButton native-type="submit" type="primary">进入租户后台</ElButton>
+        </form>
+        <p v-else>当前站点为 {{ site.name }}。<a :href="base.replace(/platform$/, 'tenant')">进入租户后台</a></p>
+      </template>
+      <template v-else>
+        <h1>{{ entry === 'tenant' ? site.name : '平台后台' }}</h1>
+        <p class="muted">{{ entry === 'tenant' ? '租户管理员登录' : '平台管理员登录' }}</p>
+        <form @submit.prevent="login">
+          <label for="account">管理员账号</label>
+          <ElInput id="account" v-model="account" required maxlength="100" autocomplete="username" />
+          <label for="password">密码</label>
+          <ElInput id="password" v-model="password" required type="password" autocomplete="current-password" />
+          <p v-if="error" role="alert" class="error">{{ error }}</p>
+          <ElButton native-type="submit" type="primary" :loading="busy">登录</ElButton>
+        </form>
+      </template>
+    </section>
+  </main>
+</template>

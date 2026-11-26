@@ -1,0 +1,52 @@
+import { ref } from 'vue'
+
+export const session = ref(null)
+let authorization = ''
+
+const messages = {
+  400: '请检查填写的内容。',
+  401: '请重新输入管理员账号和密码。',
+  403: '当前账号或站点没有此项权限。',
+  404: '找不到该站点或记录。',
+  429: '操作过于频繁，请稍后再试。',
+}
+
+export function signOut() {
+  authorization = ''
+  session.value = null
+}
+
+// The backend resolves the site from Host and the optional /t/{id} prefix.
+export const sitePrefix = location.pathname.match(/^\/t\/[1-9]\d*(?=\/)/)?.[0] || ''
+export const entry = location.pathname.slice(sitePrefix.length).split('/')[1]
+export const base = sitePrefix + '/' + entry
+
+async function request(path, { method = 'GET', body, auth = authorization } = {}) {
+  const headers = { Accept: 'application/json' }
+  if (auth) headers.Authorization = auth
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const response = await fetch(sitePrefix + '/v1/' + path, {
+    method, headers, body: JSON.stringify(body), redirect: 'error', credentials: 'omit',
+  })
+  if (!response.ok) {
+    if (response.status === 401 && auth === authorization) signOut()
+    throw new Error(messages[response.status] || '服务暂时不可用，请重试。')
+  }
+  if (response.status !== 204) return response.json()
+}
+
+export const loadEntry = () => request('admin/entry', { auth: '' })
+
+export async function signIn(account, password) {
+  const bytes = new TextEncoder().encode(account + ':' + password)
+  const auth = 'Basic ' + btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''))
+  const menu = await request('admin/' + entry + '/menu', { auth })
+  if (menu.scope !== entry) throw new Error('账号与后台入口不匹配。')
+  authorization = auth
+  session.value = { account, items: menu.items }
+}
+
+export const loadContact = () => request('refund-contact', { auth: '' })
+export const saveContact = (card) => request('admin/refund-contact', { method: 'PUT', body: card })
+export const loadPrices = () => request('admin/image-prices')
+export const savePrice = (id, values) => request('admin/image-prices/' + id, { method: 'PUT', body: values })
