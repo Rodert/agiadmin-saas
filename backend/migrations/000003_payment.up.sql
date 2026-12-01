@@ -6,14 +6,30 @@ CREATE TABLE `payment_merchant` (
     `owner_id` BIGINT NOT NULL,
     `channel` VARCHAR(32) NOT NULL,
     `merchant_no` VARCHAR(128) NOT NULL,
+    `name` VARCHAR(96) NOT NULL DEFAULT '',
+    `gateway_url` VARCHAR(512) NOT NULL DEFAULT '',
+    `app_id` VARCHAR(128) NOT NULL DEFAULT '',
     `credential_ref` VARCHAR(255) NOT NULL,
     `status` VARCHAR(16) NOT NULL DEFAULT 'active',
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
-    UNIQUE KEY uq_channel_merchant_no (channel,merchant_no),
     UNIQUE KEY uq_channel_id (channel,id),
     CHECK ((owner_type = 'platform' AND owner_id = 0) OR (owner_type = 'tenant' AND owner_id > 0))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='收款商户';
+
+CREATE TABLE payment_merchant_method (
+    payment_key VARCHAR(64) NOT NULL,
+    merchant_id BIGINT NOT NULL,
+    display_name VARCHAR(96) NOT NULL,
+    upstream_type VARCHAR(64) NOT NULL,
+    currency VARCHAR(12) NOT NULL DEFAULT 'CNY',
+    amount_scale TINYINT UNSIGNED NOT NULL DEFAULT 2,
+    status VARCHAR(16) NOT NULL DEFAULT 'active',
+    PRIMARY KEY (payment_key),
+    KEY idx_merchant_id (merchant_id),
+    FOREIGN KEY (merchant_id) REFERENCES payment_merchant (id),
+    CHECK (amount_scale <= 8)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='可独立选择的支付方式';
 
 CREATE TABLE `payment_intent` (
     id BIGINT NOT NULL AUTO_INCREMENT,
@@ -23,18 +39,29 @@ CREATE TABLE `payment_intent` (
     `order_no` VARCHAR(64) NOT NULL,
     `merchant_id` BIGINT NOT NULL,
     `channel` VARCHAR(32) NOT NULL,
+    payment_key VARCHAR(64) NOT NULL DEFAULT '',
+    request_key VARCHAR(64) NULL,
+    upstream_type VARCHAR(64) NOT NULL DEFAULT '',
+    gateway_url VARCHAR(512) NOT NULL DEFAULT '',
+    merchant_no VARCHAR(128) NOT NULL DEFAULT '',
+    app_id VARCHAR(128) NOT NULL DEFAULT '',
+    credential_ref VARCHAR(255) NOT NULL DEFAULT '',
+    amount_scale TINYINT UNSIGNED NOT NULL DEFAULT 2,
+    subject VARCHAR(128) NOT NULL DEFAULT '',
+    notify_url VARCHAR(512) NOT NULL DEFAULT '',
+    return_url VARCHAR(512) NOT NULL DEFAULT '',
     `amount_minor` BIGINT NOT NULL,
-    `currency` CHAR(3) NOT NULL DEFAULT 'CNY',
+    `currency` VARCHAR(12) NOT NULL DEFAULT 'CNY',
     `state` VARCHAR(24) NOT NULL DEFAULT 'pending',
     `expires_at` DATETIME(6) NOT NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     UNIQUE KEY uq_pay_no (pay_no),
+    UNIQUE KEY uq_tenant_request (tenant_id,request_key),
     UNIQUE KEY uq_tenant_id_merchant_id_id (tenant_id,merchant_id,id),
     KEY idx_tenant_id_order_type_order_no (tenant_id,order_type,order_no),
-    FOREIGN KEY (tenant_id) REFERENCES `tenant` (id),
     FOREIGN KEY (channel,merchant_id) REFERENCES `payment_merchant` (channel,id),
-    CHECK (amount_minor > 0)
+    CHECK (amount_minor > 0 AND amount_scale <= 8)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='预支付尝试';
 
 CREATE TABLE `payment_receipt` (
@@ -45,12 +72,14 @@ CREATE TABLE `payment_receipt` (
     `transaction_id` VARCHAR(128) NOT NULL,
     `intent_id` BIGINT NOT NULL,
     `paid_minor` BIGINT NOT NULL,
-    `currency` CHAR(3) NOT NULL,
+    `currency` VARCHAR(12) NOT NULL,
     `paid_at` DATETIME(6) NOT NULL,
     `state` VARCHAR(24) NOT NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    delivered_at DATETIME(6) NULL,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_channel_merchant_id_transaction_id (channel,merchant_id,transaction_id),
+    UNIQUE KEY uq_merchant_transaction (merchant_id,transaction_id),
+    KEY idx_delivery (delivered_at,id),
     UNIQUE KEY uq_tenant_id_id (tenant_id,id),
     FOREIGN KEY (channel,merchant_id) REFERENCES `payment_merchant` (channel,id),
     FOREIGN KEY (tenant_id,merchant_id,intent_id) REFERENCES `payment_intent` (tenant_id,merchant_id,id),

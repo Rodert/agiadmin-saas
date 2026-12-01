@@ -6,11 +6,12 @@
 
 | 目录 | 职责 |
 | --- | --- |
-| `backend/migrations` | 十个版本的 MySQL 迁移，覆盖 63 张业务与后台系统表。迁移器另建 `schema_migrations` 跟踪版本 |
+| `backend/migrations` | 十个版本的 MySQL 迁移，覆盖 64 张业务与后台系统表。迁移器另建 `schema_migrations` 跟踪版本 |
 | `backend/cmd/agiadmin` | HTTP 服务、Worker、建库、人工开站及授权命令的统一入口 |
 | `backend/internal/httpapi` | HTTP 路由、请求校验、会话认证、访问日志 |
 | `backend/internal/tenant`、`identity`、`app` | 租户归属与开站、终端用户会话、应用授权与会员准入 |
 | `backend/internal/task`、`backend/internal/billing`、`backend/internal/provider`、`backend/internal/worker` | 任务受理、积分预占、任务详情与历史、模型报价、Provider 接口、演示 Worker、客服配置和人工退款登记 |
+| `backend/payment` | 独立的支付包，按支付标识下单、查单、验签和登记实收 |
 | `backend/internal/system` | 平台与租户作用域的角色菜单、部门岗位、字典类型、参数、公告、日志、在线会话、定时任务和监控 |
 | `backend/internal/config`、`database` | 环境配置、MySQL 连接池和 GORM 设置 |
 | `frontend` | 平台和租户管理后台，共用 Vue 工程、业务页面和表格 |
@@ -78,6 +79,19 @@ curl -H 'Host: demo.localhost' http://localhost:8080/v1/site
 go test ./internal/httpapi -run TestOpenAPIRoutes
 go run github.com/getkin/kin-openapi/cmd/validate@v0.133.0 docs/openapi.json
 ```
+
+## 支付模块
+
+业务方可直接导入 `agiadmin/backend/payment`。初始化传入 GORM 连接、网关适配器、HTTPS 回调地址、凭据读取函数，以及可选的实收处理函数。平台商户配置写入 `payment_merchant`，每个可选支付方式在 `payment_merchant_method` 中配置独立的 `payment_key`。比如 `epay-a-alipay` 与 `epay-b-alipay` 可同时启用，调用时精确指定一个。
+
+| 适配器 | 首版配置 |
+| --- | --- |
+| `payment.Alipay{}` | 支付宝电脑网站支付、CNY、网关地址、应用 ID、卖家 ID、应用私钥和支付宝公钥 |
+| `payment.EasyPay{}` | 易支付 MD5 协议、网关根地址、商户号、签名密钥。支付宝、微信及自定义方式分别填写网关的 `upstream_type`。按商户约定填写交易币种和小数位数 |
+
+`ListMethods` 返回本站可用标识。调用方按业务订单生成幂等请求键，调用 `CreatePayment` 取支付单号和收银台 URL。查询用 `GetPayment`。回调入口把 GET 查询或 POST 表单单独解析后传给 `HandleNotify`，处理成功时应答 `success`。充值和会员等模块通过 `OnPaid` 接收实收，按业务订单去重。处理失败可调用 `RetryDelivery` 从实收表重试。支付包的测试可用 `go test ./payment` 运行，数据库集成测试使用下文的独立测试库。
+
+管理端配置页面、应用回调路由、充值与会员权益接入以及真实商户联调仍在待办中。已有本地开发库继续用于旧版演示，支付结构由独立空库验证。
 
 ## 修改和验证
 

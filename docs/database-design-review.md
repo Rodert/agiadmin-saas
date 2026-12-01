@@ -39,7 +39,7 @@
 
 ## 2. 首版表目录与重点逻辑
 
-原清单的 12 张表覆盖租户、用户、应用开通、模型渠道、任务和积分。要在独立域名上营业并收付款，还需要身份、会员、支付退款、站内推广和结款记录。当前逻辑模型合计 **63 张**（含手工结款预留表和通用后台系统表），可分步落库。业务表继续按租户隔离，后台系统表使用 `scope_type + scope_id` 隔离平台和租户。
+原清单的 12 张表覆盖租户、用户、应用开通、模型渠道、任务和积分。要在独立域名上营业并收付款，还需要身份、会员、支付退款、站内推广和结款记录。当前逻辑模型合计 **64 张**（含手工结款预留表和通用后台系统表），可分步落库。业务表继续按租户隔离，后台系统表使用 `scope_type + scope_id` 隔离平台和租户。
 
 内部主键用 BIGINT，对外用稳定业务号。租户表均带 `tenant_id`，表格聚焦业务键，省略重复的审计字段。核心父子关系用含租户的复合引用，涉及用户的关系同时核验归属。平台级唯一键使用显式作用域。人民币存整数分，积分存统一精度的定点数，金额与积分分别核对。
 
@@ -86,8 +86,8 @@
 | 目标表 | 关键字段或业务键 | 重点逻辑 |
 | --- | --- | --- |
 | `payment_merchant` | `id, name, owner_type, owner_id, channel, gateway_url, merchant_no, app_id, credential_ref, status` | 每个收款商户一行，用主键 `id` 关联支付选项和实收。首版由平台配置。不同易支付网关可以使用相同的商户号。同一商户下的支付宝、微信和其他选项共用这套网关和凭据 |
-| `payment_merchant_method`（拟新增） | `payment_key, merchant_id, display_name, upstream_type, status` | 每个可独立选择的支付选项一行。`payment_key` 全局唯一，创建后固定。`upstream_type` 填该网关要求的支付类型 |
-| `payment_intent` | `pay_no, order_type, order_no, payment_key, merchant_id, channel, upstream_type, gateway_url, merchant_no, app_id, credential_ref, amount_minor, currency, expires_at` | 每次支付尝试生成唯一的 `pay_no`。下单时复制所选商户及支付选项的关键信息。凭据轮换时保留原引用供旧单核对 |
+| `payment_merchant_method` | `payment_key, merchant_id, display_name, upstream_type, currency, amount_scale, status` | 每个可独立选择的支付选项一行。`payment_key` 全局唯一，创建后固定。`upstream_type` 填该网关要求的支付类型 |
+| `payment_intent` | `pay_no, order_type, order_no, payment_key, merchant_id, channel, upstream_type, gateway_url, merchant_no, app_id, credential_ref, amount_minor, currency, expires_at` | 每次支付尝试生成唯一的 `pay_no`，同租户 `request_key` 去重。下单时复制所选商户及支付选项的关键信息。凭据轮换时保留原引用供旧单核对 |
 | `payment_receipt` | `merchant_id, transaction_id, intent_id, paid_minor, currency, delivered_at` | 按商户和上游交易号去重，同一个商户的多个支付选项共用这条去重规则。核对原单商户、单号、金额和币种后登记实收。`delivered_at` 为空时可重试交付实收结果。第二笔真实到账单独留账，交由人工核对 |
 | `payment_refund` | `refund_no, receipt_id, amount_minor, offline_account_ref, offline_proof_ref, operator_type, approved_by, ban_requested, account_action` | 运营确认线下已退后登记。退款号和转账凭据去重。金额记录实际退还的人民币，账户清零按办理时的积分余额独立记账 |
 | `recharge_package` | `tenant_id, package_code, price_minor, grant_points, status` | 站内套餐编码唯一，购买时固化实付价和到账积分 |
@@ -300,7 +300,7 @@ erDiagram
 <details>
 <summary>代收、退款、结款与财务验收（6 项）</summary>
 
-- [ ] **P01 商户和预支付。** 实现按 `payment_key` 下单。用两套官方支付宝和两家商户号相同的易支付网关验收。提交 `epay-b-alipay` 时只请求 B，停用该选项后返回明确错误。验证自定义选项按各自的 `upstream_type` 下单，改网关或凭据后旧单仍可查单和验签。验证实收落库后可补发，重复通知只发放一次权益。两笔真实到账均留实收记录。
+- [ ] **P01 商户和预支付。** 独立 Go 支付包已实现按 `payment_key` 下单、查单、验签、实收去重与补发。接入应用回调入口和真实商户后，用两套官方支付宝和两家商户号相同的易支付网关验收，验证重复通知只发放一次权益、两笔真实到账均留实收记录。
 - [ ] **P02 服务费和清分。** 建 `collection_fee_rule / tenant_settlement_entry / tenant_settlement_account`。配置生效版本，按支付交易和退款单逐笔入账。按商户账单、租户和币种核对实退金额，充值权益、佣金、应付均可由同一原单追到。
 - [ ] **P03 人工退款。** 核对客服信息为空、单项填写、清空、线下凭据去重、账户清零、选择性封禁、冻结结清后办结，以及人工退款后的现金和佣金核对。
 - [ ] **P04 租户结款（后续按需）。** 保留出款批次、明细和历史退款待抵记录。运营需要时手动出款并核销。
