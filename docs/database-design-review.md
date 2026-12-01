@@ -85,9 +85,10 @@
 
 | 目标表 | 关键字段或业务键 | 重点逻辑 |
 | --- | --- | --- |
-| `payment_merchant` | `owner_type, owner_id, channel, merchant_no, credential_ref, status` | 区分平台和租户，首版仅选平台商户。商户身份不可重用，保存历史凭据引用供原单查账退款 |
-| `payment_intent` | `pay_no, order_type, order_no, merchant_id, amount_minor, currency, expires_at` | 一次预支付一个唯一单号，锁定收款主体和应收金额。允许同一订单分次尝试支付 |
-| `payment_receipt` | `channel, merchant_id, transaction_id, intent_id, paid_minor` | 渠道、商户、交易号联合唯一。验签或主动查证并核对单号和金额后入账。同一订单出现第二笔真实到账须记账并走退款或人工处理 |
+| `payment_merchant` | `id, name, owner_type, owner_id, channel, gateway_url, merchant_no, app_id, credential_ref, status` | 每个收款商户一行，用主键 `id` 关联支付选项和实收。首版由平台配置。不同易支付网关可以使用相同的商户号。同一商户下的支付宝、微信和其他选项共用这套网关和凭据 |
+| `payment_merchant_method`（拟新增） | `payment_key, merchant_id, display_name, upstream_type, status` | 每个可独立选择的支付选项一行。`payment_key` 全局唯一，创建后固定。`upstream_type` 填该网关要求的支付类型 |
+| `payment_intent` | `pay_no, order_type, order_no, payment_key, merchant_id, channel, upstream_type, gateway_url, merchant_no, app_id, credential_ref, amount_minor, currency, expires_at` | 每次支付尝试生成唯一的 `pay_no`。下单时复制所选商户及支付选项的关键信息。凭据轮换时保留原引用供旧单核对 |
+| `payment_receipt` | `merchant_id, transaction_id, intent_id, paid_minor, currency, delivered_at` | 按商户和上游交易号去重，同一个商户的多个支付选项共用这条去重规则。核对原单商户、单号、金额和币种后登记实收。`delivered_at` 为空时可重试交付实收结果。第二笔真实到账单独留账，交由人工核对 |
 | `payment_refund` | `refund_no, receipt_id, amount_minor, offline_account_ref, offline_proof_ref, operator_type, approved_by, ban_requested, account_action` | 运营确认线下已退后登记。退款号和转账凭据去重。金额记录实际退还的人民币，账户清零按办理时的积分余额独立记账 |
 | `recharge_package` | `tenant_id, package_code, price_minor, grant_points, status` | 站内套餐编码唯一，购买时固化实付价和到账积分 |
 | `recharge_order` | `order_no, tenant_id, user_id, package_id, price_snapshot, grant_points, settlement_snapshot` | 订单号唯一，下单锁定套餐积分、计佣开关/受益人/比例、服务费率版本及承担方，支付确认时按实收分摊。订单锁下只认领一笔主收款 |
@@ -96,7 +97,11 @@
 | `membership_order` | `order_no, tenant_id, user_id, plan_id, entitlement_snapshot, settlement_snapshot` | 为付费购买、续费保存价格、期限、推荐链与服务费快照。上线收费前定稿部分退款对应的服务期限和权益规则。首版零元默认授予在权益表留来源 |
 | `user_membership` | `tenant_id, user_id, plan_id, source_type, source_no, starts_at, ends_at, state` | 来源类型加来源号在同站同用户内唯一。注册免费授予、后台授予、未来实付购买均可追溯。长期 ends_at 为空，免费授予不生成商户收款或佣金 |
 
-**支付确认边界。** 正常收款按原商户和交易号核验，发放权益、计佣和租户应付须可追到原单。退款由平台或租户人员联系客户，确认线下付款后在后台登记金额和凭据，账本保留原始记录。重复实收单独核对。[充值、会员及支付配置原表](../../../gitee/likeadmin-aigc/public/install/db/like.sql)
+**按支付标识下单。** 两套官方支付宝可分别配置为 `alipay-a` 和 `alipay-b`。易支付 A 可提供 `epay-a-alipay`、`epay-a-wxpay` 和 `epay-a-usdt`，易支付 B 可提供 `epay-b-alipay`、`epay-b-wxpay` 和自己的自定义选项。每个选项都有自己的 `payment_key`。调用方从本站可用列表中选中一个标识，下单时按该标识查出唯一配置，核对本站使用权限和网关支持的交易币种。所选标识停用或不可用时返回错误，由调用方另选。
+
+**原单核对。** 回调按支付单号读取原单，用订单保存的商户、支付类型和凭据引用验签，再登记实收。网关或凭据变更用于之后的新单。下单结果未知时，先通过原商户查单，确认原尝试已无法收款后才可另选支付标识重开支付单。
+
+**支付模块接口。** `ListMethods` 返回本站可用的标识和显示名称，`CreatePayment` 接收明确的 `payment_key`，`GetPayment` 按支付单号查询，`HandleNotify` 验签并记录实收。支付模块把实收交给充值或会员模块处理，后者按业务单号幂等发放权益。处理成功后记录 `delivered_at`，中断可从实收表重试。计佣和租户应付须可追到原单。退款由平台或租户人员确认线下付款后登记金额和凭据。[充值、会员及支付配置原表](../../../gitee/likeadmin-aigc/public/install/db/like.sql)
 
 ### 2.4 站内推广、海报、佣金和提现
 
@@ -295,7 +300,7 @@ erDiagram
 <details>
 <summary>代收、退款、结款与财务验收（6 项）</summary>
 
-- [ ] **P01 商户和预支付。** 建 `payment_merchant / payment_intent / payment_receipt`，锁定平台商户、订单、币种和金额，核验已签约产品的实际收付能力。验证重复通知、重复真实付款、换商户后仍可查原单。
+- [ ] **P01 商户和预支付。** 实现按 `payment_key` 下单。用两套官方支付宝和两家商户号相同的易支付网关验收。提交 `epay-b-alipay` 时只请求 B，停用该选项后返回明确错误。验证自定义选项按各自的 `upstream_type` 下单，改网关或凭据后旧单仍可查单和验签。验证实收落库后可补发，重复通知只发放一次权益。两笔真实到账均留实收记录。
 - [ ] **P02 服务费和清分。** 建 `collection_fee_rule / tenant_settlement_entry / tenant_settlement_account`。配置生效版本，按支付交易和退款单逐笔入账。按商户账单、租户和币种核对实退金额，充值权益、佣金、应付均可由同一原单追到。
 - [ ] **P03 人工退款。** 核对客服信息为空、单项填写、清空、线下凭据去重、账户清零、选择性封禁、冻结结清后办结，以及人工退款后的现金和佣金核对。
 - [ ] **P04 租户结款（后续按需）。** 保留出款批次、明细和历史退款待抵记录。运营需要时手动出款并核销。
