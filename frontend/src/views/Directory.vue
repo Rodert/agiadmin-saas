@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
 import CrudTable from '../components/CrudTable.vue'
-import { management, session } from '../admin'
+import { can, management, session } from '../admin'
 
 const props = defineProps({ kind: { type: String, required: true }, scope: String })
 const isTenant = props.kind === 'tenants'
@@ -29,8 +29,10 @@ const current = ref(null)
 const draft = ref({})
 const saving = ref(false)
 const formError = ref('')
+const roles = ref([])
 const verb = computed(() => {
   if (modal.value === 'create') return '新增' + noun
+  if (modal.value === 'role') return '分配角色'
   if (modal.value === 'grant') return current.value.image_granted ? '收回生图授权' : '开通生图'
   return current.value?.status === 'active' ? '停用' + noun : '启用' + noun
 })
@@ -43,10 +45,15 @@ async function load() {
     total.value = data.total
     rows.value = data.items.map(row => ({
       ...row, state: row.status === 'active' ? '启用' : '已停用',
-      grantLabel: row.image_granted ? '已授权' : '未授权', roleLabel: row.role === 'owner' ? '负责人' : '看板查看员',
+      grantLabel: row.image_granted ? '已授权' : '未授权', roleLabel: roles.value.find(role => role.code === row.role)?.name || row.role,
     }))
   } catch (e) { error.value = e.message }
   finally { busy.value = false }
+}
+async function loadRoles() {
+  if (!isAdmin || !can('admins-assign')) return
+  try { roles.value = await management('system/roles/options') }
+  catch (e) { formError.value = e.message }
 }
 function find() {
   search.value = query.value.trim()
@@ -56,7 +63,8 @@ function find() {
 function open(action, row = null) {
   modal.value = action
   current.value = row
-  draft.value = { account: isTenant ? 'owner' : '', password: '', ...(isTenant ? { name: '', sn: '' } : {}), ...(isAdmin ? { role: 'viewer' } : {}) }
+  const defaultRole = roles.value.find(role => role.code === 'viewer')?.code || roles.value[0]?.code || 'viewer'
+  draft.value = { account: isTenant ? 'owner' : '', password: '', ...(isTenant ? { name: '', sn: '' } : {}), ...(isAdmin ? { role: row?.role || defaultRole } : {}) }
   formError.value = notice.value = ''
 }
 async function save() {
@@ -67,6 +75,8 @@ async function save() {
       await management(props.kind, 'POST', draft.value)
       page.value = 1
       search.value = query.value = ''
+    } else if (modal.value === 'role') {
+      await management('admins/' + current.value.id + '/role', 'PUT', { role: draft.value.role })
     } else if (modal.value === 'grant') {
       await management('tenants/' + current.value.sn + '/image-grant', 'PUT', { granted: !current.value.image_granted })
     } else {
@@ -78,25 +88,26 @@ async function save() {
   } catch (e) { formError.value = e.message }
   finally { saving.value = false }
 }
-onMounted(load)
+onMounted(async () => { await loadRoles(); await load() })
 </script>
 <template>
   <section class="panel">
     <div class="directory-tools">
       <form class="query" @submit.prevent="find"><ElInput v-model="query" :aria-label="'搜索' + noun" :placeholder="isTenant ? '搜索租户名称或编码' : '搜索账号'" maxlength="100" clearable />
         <ElButton native-type="submit" :disabled="busy">查询</ElButton></form>
-      <ElButton type="primary" @click="open('create')">新增{{ noun }}</ElButton>
+      <ElButton v-if="can(isAdmin ? 'admins-assign' : kind + '-create')" type="primary" @click="open('create')">新增{{ noun }}</ElButton>
     </div>
     <p v-if="notice" role="status" class="success">{{ notice }}</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-else-if="busy" role="status">正在加载…</p>
-    <CrudTable v-else :rows="rows" :columns="columns" row-key="id" :actions-width="isTenant ? 210 : 85" :empty-text="search ? '没有匹配的记录' : '暂无' + noun">
+    <CrudTable v-else :rows="rows" :columns="columns" row-key="id" :actions-width="isTenant || isAdmin ? 210 : 85" :empty-text="search ? '没有匹配的记录' : '暂无' + noun">
       <template #actions="{row}">
         <template v-if="isTenant && row.status === 'active'">
           <a :href="'/t/' + row.id + '/tenant'" target="_blank" rel="noopener">入口</a>
-          <ElButton link @click="open('grant', row)">{{ row.image_granted ? '收回授权' : '开通生图' }}</ElButton>
+          <ElButton v-if="can('tenants-image-grant')" link @click="open('grant', row)">{{ row.image_granted ? '收回授权' : '开通生图' }}</ElButton>
         </template>
-        <ElButton link :disabled="isAdmin && row.account === session.account" @click="open('status', row)">{{ row.status === 'active' ? '停用' : '启用' }}</ElButton>
+        <ElButton v-if="isAdmin && can('admins-assign') && row.account !== session.account" link @click="open('role', row)">分配角色</ElButton>
+        <ElButton v-if="can(kind + '-status')" link :disabled="isAdmin && row.account === session.account" @click="open('status', row)">{{ row.status === 'active' ? '停用' : '启用' }}</ElButton>
       </template>
     </CrudTable>
     <div class="pagination">
@@ -114,9 +125,9 @@ onMounted(load)
         </template>
         <label for="new-account">{{ isTenant ? '站主账号' : '账号' }}</label><ElInput id="new-account" v-model="draft.account" required maxlength="100" autocomplete="off" />
         <label for="new-password">初始密码</label><ElInput id="new-password" v-model="draft.password" type="password" required minlength="8" maxlength="72" autocomplete="new-password" />
-        <template v-if="isAdmin">
-          <label for="new-role">角色</label><select id="new-role" v-model="draft.role"><option value="viewer">看板查看员</option><option value="owner">负责人</option></select>
-        </template>
+      </template>
+      <template v-if="isAdmin && ['role', 'create'].includes(modal)">
+          <label for="new-role">角色</label><select id="new-role" v-model="draft.role"><option v-for="role in roles" :key="role.code" :value="role.code">{{ role.name }}（{{ role.code }}）</option></select>
       </template>
       <p v-else-if="current">确认对「{{ current.name || current.account }}」执行{{ verb }}？</p>
       <p v-if="formError" role="alert" class="error">{{ formError }}</p>

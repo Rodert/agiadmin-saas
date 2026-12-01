@@ -27,7 +27,7 @@ import (
 // Run against a migrated disposable database and Redis. Each run owns two new sites.
 func TestTenantBoundary(t *testing.T) {
 	ctx := context.Background()
-	cfg, err := config.Database()
+	cfg, err := config.IntegrationDatabase()
 	must(t, err)
 	pool, err := database.Connect(ctx, cfg)
 	must(t, err)

@@ -4,10 +4,12 @@ package admin
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"agiadmin/backend/internal/identity"
+	"agiadmin/backend/internal/system"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -98,9 +100,10 @@ func Accounts(ctx context.Context, db *gorm.DB, site int64, admins bool, search 
 	return page[AccountRow](q, columns, "id DESC", number)
 }
 
-func AddAdmin(ctx context.Context, db *gorm.DB, site int64, account, password, role string) error {
+func AddAdmin(ctx context.Context, db *gorm.DB, site int64, account, password, role string, access system.Access) error {
 	account = strings.TrimSpace(account)
-	if account == "" || strings.Contains(account, ":") || len(account) > 100 || len(password) < 8 || len(password) > 72 || (role != "owner" && role != "viewer") {
+	role = strings.TrimSpace(role)
+	if account == "" || strings.Contains(account, ":") || len(account) > 100 || len(password) < 8 || len(password) > 72 || !system.ValidCode(role) {
 		return identity.ErrInput
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -111,7 +114,95 @@ func AddAdmin(ctx context.Context, db *gorm.DB, site int64, account, password, r
 	if site != 0 {
 		values["tenant_id"] = site
 	}
-	return administrators(db.WithContext(ctx), site).Create(values).Error
+	tx := db.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return tx.Error
+	}
+	if err := administrators(tx, site).Create(values).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	var row struct{ ID int64 }
+	if err := administrators(tx, site).Select("id").Where("account=?", account).Take(&row).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	scope, adminType := adminScope(site)
+	if err := system.CheckAssignableRole(ctx, tx, scope, access, role); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := system.BindAdminRole(ctx, tx, scope, adminType, row.ID, role); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit().Error
+}
+
+func adminScope(site int64) (system.Scope, string) {
+	if site == 0 {
+		return system.PlatformScope(), "platform_admin"
+	}
+	return system.TenantScope(site), "tenant_admin"
+}
+
+func ChangeRole(ctx context.Context, db *gorm.DB, site, actor, target int64, code string, access system.Access) error {
+	if actor == target {
+		return ErrSelf
+	}
+	if !system.ValidCode(code) {
+		return identity.ErrInput
+	}
+	scope, kind := adminScope(site)
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockAdminTarget(tx, site, actor, target); err != nil {
+			return err
+		}
+		if err := system.CheckAssignableRole(ctx, tx, scope, access, code); err != nil {
+			return err
+		}
+		if err := tx.Exec("DELETE FROM sys_admin_role WHERE scope_type=? AND scope_id=? AND admin_type=? AND admin_id=?", scope.Type, scope.ID, kind, target).Error; err != nil {
+			return err
+		}
+		if err := system.BindAdminRole(ctx, tx, scope, kind, target, code); err != nil {
+			return err
+		}
+		return administrators(tx, site).Where("id=?", target).Update("role", code).Error
+	})
+}
+
+// Lock both accounts in the same order. Only an active owner may change another owner.
+func lockAdminTarget(tx *gorm.DB, site, actor, target int64) error {
+	var rows []AccountRow
+	if err := administrators(tx, site).Select("id,status").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", []int64{actor, target}).Order("id").Find(&rows).Error; err != nil {
+		return err
+	}
+	actorActive, found := false, false
+	for _, row := range rows {
+		if row.ID == actor {
+			actorActive = row.Status == "active"
+		}
+		if row.ID == target {
+			found = true
+		}
+	}
+	if !actorActive {
+		return identity.ErrInvalid
+	}
+	if !found {
+		return gorm.ErrRecordNotFound
+	}
+	scope, kind := adminScope(site)
+	var owners []int64
+	err := tx.Table("sys_admin_role a").Joins("JOIN sys_role r ON r.id=a.role_id AND r.scope_type=a.scope_type AND r.scope_id=a.scope_id").
+		Where("a.scope_type=? AND a.scope_id=? AND a.admin_type=? AND a.admin_id IN ? AND r.code='owner' AND r.status='active'", scope.Type, scope.ID, kind, []int64{actor, target}).Pluck("a.admin_id", &owners).Error
+	if err != nil {
+		return err
+	}
+	if slices.Contains(owners, target) && !slices.Contains(owners, actor) {
+		return system.ErrForbidden
+	}
+	return nil
 }
 
 func validStatus(s string) bool { return s == "active" || s == "disabled" }
@@ -126,27 +217,8 @@ func SetAdminStatus(ctx context.Context, db *gorm.DB, site, actor, target int64,
 		return ErrSelf
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Lock both in ID order so simultaneous actions cannot disable every owner.
-		var rows []AccountRow
-		err := administrators(tx, site).Select("id,status,role").Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id IN ?", []int64{actor, target}).Order("id").Find(&rows).Error
-		if err != nil {
+		if err := lockAdminTarget(tx, site, actor, target); err != nil {
 			return err
-		}
-		var activeActor, found bool
-		for _, r := range rows {
-			if r.ID == actor {
-				activeActor = r.Role == "owner" && r.Status == "active"
-			}
-			if r.ID == target {
-				found = true
-			}
-		}
-		if !activeActor {
-			return identity.ErrInvalid
-		}
-		if !found {
-			return gorm.ErrRecordNotFound
 		}
 		return administrators(tx, site).Where("id=?", target).Update("status", status).Error
 	})

@@ -1,4 +1,16 @@
 services:
+  api-docs:
+    image: swaggerapi/swagger-ui:v5.17.14
+    profiles: ["docs"]
+    environment:
+      URL: /openapi.json
+      SUPPORTED_SUBMIT_METHODS: "[]"
+      VALIDATOR_URL: "none"
+    volumes:
+      - ./backend/docs/openapi.json:/usr/share/nginx/html/openapi.json:ro
+    ports:
+      - "127.0.0.1:${DOCS_PORT:-8081}:8080"
+
   mysql:
     extends:
       file: backend/compose.yaml
@@ -41,6 +53,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+
+  worker:
+    build: ./backend
+    command: ["worker"]
+    environment: *database
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
 
   frontend:
     build: ./frontend

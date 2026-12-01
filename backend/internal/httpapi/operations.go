@@ -2,21 +2,28 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
+	"net"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	"agiadmin/backend/internal/app"
 	"agiadmin/backend/internal/billing"
 	"agiadmin/backend/internal/identity"
+	"agiadmin/backend/internal/provider"
+	"agiadmin/backend/internal/system"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
 // Platform operations run on the platform root. Tenant operations use the
 // verified tenant route, including the /t/{id}/ form.
-func (s *server) operations(mux *http.ServeMux, platform bool) {
+func (s *server) operations(mux routeRegistrar, platform bool) {
 	scope := func(r *http.Request) int64 {
 		if platform {
 			return 0
@@ -46,10 +53,17 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 	protect := func(feature string, handler adminHandler) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			scopeID := scope(r)
+			systemScope := system.PlatformScope()
+			adminType := "platform_admin"
+			if !platform {
+				systemScope = system.TenantScope(scopeID)
+				adminType = "tenant_admin"
+			}
 			if !s.checkAttempts(w, r, scopeID, "admin", "check") {
 				return
 			}
 			deny := func() {
+				s.recordAdminLogin(r, systemScope, adminType, 0, "", false, "invalid credentials")
 				if s.allowAttempts(w, r, scopeID, "admin") {
 					s.fail(w, r, identity.ErrInvalid)
 				}
@@ -64,7 +78,7 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 				query = s.db.WithContext(r.Context()).Table("tenant_admin").Where("tenant_id=?", scopeID)
 			}
 			var actor adminActor
-			err := query.Where("account=? AND role IN ('owner','viewer') AND status='active'", account).Take(&actor).Error
+			err := query.Where("account=? AND status='active'", account).Take(&actor).Error
 			if err == gorm.ErrRecordNotFound {
 				deny()
 				return
@@ -77,7 +91,22 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 				deny()
 				return
 			}
-			if actor.Role == "viewer" && feature != "menu" && feature != "overview" && feature != "security" {
+			access, err := system.LoadAccess(r.Context(), s.db, systemScope, adminType, actor.ID)
+			if err != nil {
+				if errors.Is(err, system.ErrRoleMissing) {
+					s.fail(w, r, identity.ErrInvalid)
+					return
+				}
+				s.fail(w, r, err)
+				return
+			}
+			actor.Access = access
+			s.recordAdminLogin(r, systemScope, adminType, actor.ID, account, true, "success")
+			allowed := feature == "menu"
+			for _, key := range strings.Split(feature, "|") {
+				allowed = allowed || slices.Contains(access.Permissions, key)
+			}
+			if !allowed {
 				reply(w, 403, map[string]string{"error": "forbidden"})
 				return
 			}
@@ -86,8 +115,8 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 				reply(w, 415, map[string]string{"error": "json_required"})
 				return
 			}
-			if feature == "image-prices" {
-				allowed, err := app.ImageEnabled(r.Context(), s.db, scopeID)
+			if isImagePermission(feature) {
+				allowed, err := app.ImageGranted(r.Context(), s.db, scopeID)
 				if err != nil {
 					s.fail(w, r, err)
 					return
@@ -97,32 +126,137 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 					return
 				}
 			}
-			handler(w, r, scopeID, actor)
+			started := time.Now()
+			aw := &auditResponseWriter{ResponseWriter: w, status: http.StatusOK}
+			defer func() {
+				s.recordOperation(r, systemScope, adminType, actor, feature, aw.status, time.Since(started))
+			}()
+			handler(aw, r, scopeID, actor)
 		}
 	}
 	s.management(mux, platform, protect)
+	s.systemManagement(mux, platform, protect)
 	mux.HandleFunc("GET /v1/admin/"+area+"/menu", protect("menu", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
-		items := []menuItem{{"overview", "工作台"}}
-		if actor.Role == "owner" {
-			if platform {
-				items = append(items, menuItem{"tenants", "租户管理"})
-			} else {
-				items = append(items, menuItem{"users", "用户管理"}, menuItem{"site-settings", "站点设置"})
-			}
-			items = append(items, menuItem{"admins", "管理员管理"})
-			enabled, err := app.ImageEnabled(r.Context(), s.db, scopeID)
+		items := actor.Access.Items
+		permissions := actor.Access.Permissions
+		if !platform {
+			granted, err := app.ImageGranted(r.Context(), s.db, scopeID)
 			if err != nil {
 				s.fail(w, r, err)
 				return
 			}
-			if enabled {
-				items = append(items, menuItem{"image-prices", "模型定价"})
+			if !granted {
+				filtered := items[:0]
+				for _, item := range items {
+					if !isImagePermission(item.Key) {
+						filtered = append(filtered, item)
+					}
+				}
+				items = filtered
+				permissions = slices.DeleteFunc(permissions, isImagePermission)
 			}
-			items = append(items, menuItem{"refund-contact", "退款联系方式"})
 		}
-		items = append(items, menuItem{"security", "账号安全"})
-		reply(w, 200, map[string]any{"scope": area, "role": actor.Role, "items": items})
+		type menuResponse struct {
+			Key   string `json:"key"`
+			Label string `json:"label"`
+		}
+		result := make([]menuResponse, 0, len(items))
+		for _, item := range items {
+			result = append(result, menuResponse{Key: item.Key, Label: item.Label})
+		}
+		reply(w, 200, map[string]any{"scope": area, "role": actor.Access.Roles[0], "items": result, "permissions": permissions})
 	}))
+	if platform {
+		mux.HandleFunc("GET /v1/admin/channels", protect("channels", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+			items, err := provider.ListChannels(r.Context(), s.db)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			reply(w, http.StatusOK, items)
+		}))
+		mux.HandleFunc("POST /v1/admin/channels", protect("channels-write", func(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
+			var in provider.ChannelInput
+			if !s.decode(w, r, &in) {
+				return
+			}
+			item, err := provider.SaveChannel(r.Context(), s.db, 0, in)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			s.log.Info("provider_channel_created", "admin_id", actor.ID, "channel_id", item.ID, "code", item.Code)
+			reply(w, http.StatusCreated, item)
+		}))
+		mux.HandleFunc("PUT /v1/admin/channels/{id}", protect("channels-write", func(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
+			id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if err != nil || id <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			var in provider.ChannelInput
+			if !s.decode(w, r, &in) {
+				return
+			}
+			item, err := provider.SaveChannel(r.Context(), s.db, id, in)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			s.log.Info("provider_channel_updated", "admin_id", actor.ID, "channel_id", item.ID, "code", item.Code)
+			reply(w, http.StatusOK, item)
+		}))
+		mux.HandleFunc("GET /v1/admin/channels/{channel}/specs", protect("channels", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+			channelID, err := strconv.ParseInt(r.PathValue("channel"), 10, 64)
+			if err != nil || channelID <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			items, err := provider.ListSpecs(r.Context(), s.db, channelID)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			reply(w, http.StatusOK, items)
+		}))
+		mux.HandleFunc("POST /v1/admin/channels/{channel}/specs", protect("channels-write", func(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
+			channelID, err := strconv.ParseInt(r.PathValue("channel"), 10, 64)
+			if err != nil || channelID <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			var in provider.SpecInput
+			if !s.decode(w, r, &in) {
+				return
+			}
+			item, err := provider.SaveSpec(r.Context(), s.db, channelID, 0, in)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			s.log.Info("provider_spec_created", "admin_id", actor.ID, "channel_id", channelID, "spec_id", item.ID)
+			reply(w, http.StatusCreated, item)
+		}))
+		mux.HandleFunc("PUT /v1/admin/channels/{channel}/specs/{id}", protect("channels-write", func(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
+			channelID, channelErr := strconv.ParseInt(r.PathValue("channel"), 10, 64)
+			id, idErr := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if channelErr != nil || channelID <= 0 || idErr != nil || id <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			var in provider.SpecInput
+			if !s.decode(w, r, &in) {
+				return
+			}
+			item, err := provider.SaveSpec(r.Context(), s.db, channelID, id, in)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			s.log.Info("provider_spec_updated", "admin_id", actor.ID, "channel_id", channelID, "spec_id", item.ID)
+			reply(w, http.StatusOK, item)
+		}))
+	}
 	mux.HandleFunc("GET /v1/admin/image-prices", protect("image-prices", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 		prices, err := billing.AdminImagePrices(r.Context(), s.db, scopeID)
 		if err != nil {
@@ -131,7 +265,53 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 		}
 		reply(w, 200, prices)
 	}))
-	mux.HandleFunc("PUT /v1/admin/refund-contact", protect("refund-contact", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
+	if !platform {
+		mux.HandleFunc("GET /v1/admin/image-settings", protect("image-settings", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+			settings, err := app.Settings(r.Context(), s.db, scopeID)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			reply(w, 200, settings)
+		}))
+		mux.HandleFunc("PUT /v1/admin/image-settings/application", protect("image-settings-write", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
+			var body struct {
+				Enabled *bool `json:"enabled"`
+			}
+			if !s.decode(w, r, &body) {
+				return
+			}
+			if body.Enabled == nil {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			if err := app.SetTenantEnabled(r.Context(), s.db, scopeID, *body.Enabled); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			s.log.Info("tenant_image_app_updated", "tenant_id", scopeID, "admin_id", actor.ID, "enabled", *body.Enabled)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		mux.HandleFunc("PUT /v1/admin/image-settings/default-membership", protect("image-settings-write", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
+			var body struct {
+				Enabled *bool `json:"enabled"`
+			}
+			if !s.decode(w, r, &body) {
+				return
+			}
+			if body.Enabled == nil {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			if err := app.SetDefaultMembershipEnabled(r.Context(), s.db, scopeID, *body.Enabled); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			s.log.Info("default_membership_image_updated", "tenant_id", scopeID, "admin_id", actor.ID, "enabled", *body.Enabled)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+	}
+	mux.HandleFunc("PUT /v1/admin/refund-contact", protect("refund-contact-write", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
 		var card billing.Contact
 		if !s.decode(w, r, &card) {
 			return
@@ -143,7 +323,7 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 		s.log.Info("refund_contact_updated", "scope_id", scopeID, "admin_id", actor.ID)
 		w.WriteHeader(204)
 	}))
-	mux.HandleFunc("PUT /v1/admin/image-prices/{spec}", protect("image-prices", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
+	mux.HandleFunc("PUT /v1/admin/image-prices/{spec}", protect("image-prices-write", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
 		spec, err := strconv.ParseInt(r.PathValue("spec"), 10, 64)
 		if err != nil || spec <= 0 {
 			s.fail(w, r, billing.ErrInput)
@@ -189,6 +369,42 @@ func (s *server) operations(mux *http.ServeMux, platform bool) {
 	}))
 }
 
+type auditResponseWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *auditResponseWriter) WriteHeader(status int) {
+	if w.status != 0 && w.status != http.StatusOK {
+		return
+	}
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *auditResponseWriter) Write(value []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(value)
+}
+
+func (s *server) recordAdminLogin(r *http.Request, scope system.Scope, principalType string, principalID int64, account string, success bool, message string) {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	if err := system.RecordLogin(r.Context(), s.db, scope, principalType, principalID, account, ip, r.UserAgent(), success, message); err != nil {
+		s.log.Error("system_login_log_failed", "error", err, "scope", system.ScopeLabel(scope))
+	}
+}
+
+func (s *server) recordOperation(r *http.Request, scope system.Scope, principalType string, actor adminActor, feature string, status int, duration time.Duration) {
+	if err := system.RecordOperation(r.Context(), s.db, scope, principalType, actor.ID, actor.Account, feature, r.Method, r.Method, r.URL.Path, r.Header.Get("X-Request-ID"), status, duration, status < 400, ""); err != nil {
+		s.log.Error("system_operation_log_failed", "error", err, "scope", system.ScopeLabel(scope))
+	}
+}
+
 func (s *server) decode(w http.ResponseWriter, r *http.Request, dest any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	dec.DisallowUnknownFields()
@@ -222,4 +438,8 @@ func (s *server) imagePrices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	reply(w, 403, map[string]string{"error": "image_access_required"})
+}
+
+func isImagePermission(key string) bool {
+	return key == "image-prices" || key == "image-prices-write" || key == "image-settings" || key == "image-settings-write"
 }

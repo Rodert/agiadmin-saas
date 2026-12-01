@@ -19,7 +19,10 @@ import (
 	"agiadmin/backend/internal/config"
 	"agiadmin/backend/internal/database"
 	"agiadmin/backend/internal/httpapi"
+	"agiadmin/backend/internal/provider"
+	"agiadmin/backend/internal/system"
 	"agiadmin/backend/internal/tenant"
+	"agiadmin/backend/internal/worker"
 	"agiadmin/backend/migrations"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
@@ -37,11 +40,11 @@ func main() {
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if len(args) == 0 {
-		return errors.New("usage: agiadmin migrate | serve | create-tenant | create-platform-admin | enable-image")
+		return errors.New("usage: agiadmin migrate | serve | worker | create-tenant | create-platform-admin | enable-image")
 	}
 	cmd := args[0]
 	switch cmd {
-	case "migrate", "serve", "create-tenant", "create-platform-admin", "enable-image":
+	case "migrate", "serve", "worker", "create-tenant", "create-platform-admin", "enable-image":
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
@@ -80,7 +83,16 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		return db.Exec("INSERT INTO platform_admin (account,password_hash,role) VALUES (?,?,'owner')", *account, string(hash)).Error
+		return db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("INSERT INTO platform_admin (account,password_hash,role) VALUES (?,?,'owner')", *account, string(hash)).Error; err != nil {
+				return err
+			}
+			var row struct{ ID int64 }
+			if err := tx.Table("platform_admin").Select("id").Where("account=?", *account).Take(&row).Error; err != nil {
+				return err
+			}
+			return system.BindAdminRole(ctx, tx, system.PlatformScope(), "platform_admin", row.ID, "owner")
+		})
 	}
 	if cmd == "create-tenant" {
 		flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -108,6 +120,11 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		}
 		logger.Info("image_access_granted", "tenant", *sn)
 		return nil
+	}
+	if cmd == "worker" {
+		logger.Info("worker_started")
+		runner := worker.Runner{DB: db, Providers: provider.NewRegistry(provider.NewDemoProvider()), Log: logger}
+		return runner.Run(ctx)
 	}
 	return serve(ctx, db, logger)
 }

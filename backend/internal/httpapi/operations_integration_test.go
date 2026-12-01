@@ -3,12 +3,12 @@
 package httpapi_test
 
 import (
-	"agiadmin/backend/internal/app"
 	"agiadmin/backend/internal/billing"
 	"agiadmin/backend/internal/config"
 	"agiadmin/backend/internal/database"
 	"agiadmin/backend/internal/httpapi"
 	"agiadmin/backend/internal/identity"
+	"agiadmin/backend/internal/system"
 	"agiadmin/backend/internal/tenant"
 	"context"
 	"encoding/json"
@@ -26,7 +26,7 @@ import (
 
 func TestOperatingRules(t *testing.T) {
 	ctx := context.Background()
-	cfg, err := config.Database()
+	cfg, err := config.IntegrationDatabase()
 	must(t, err)
 	pool, err := database.Connect(ctx, cfg)
 	must(t, err)
@@ -48,8 +48,11 @@ func TestOperatingRules(t *testing.T) {
 	account := "ops-" + tag
 	hash, err := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.MinCost)
 	must(t, err)
-	_, err = pool.Exec("INSERT INTO platform_admin (account,password_hash,role) VALUES (?,?,'owner')", account, hash)
+	platformRow, err := pool.Exec("INSERT INTO platform_admin (account,password_hash,role) VALUES (?,?,'owner')", account, hash)
 	must(t, err)
+	platformID, err := platformRow.LastInsertId()
+	must(t, err)
+	must(t, system.BindAdminRole(ctx, db, system.PlatformScope(), "platform_admin", platformID, "owner"))
 	call := func(method, host, path, body, login, token string, want int) []byte {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -120,6 +123,34 @@ func TestOperatingRules(t *testing.T) {
 	must(t, err)
 	token, err := identity.Login(ctx, db, settings.TokenKey, a.ID, "customer", pass)
 	must(t, err)
+	// A normal adjustment may spend the available amount, but cannot create debt.
+	adjustPath := fmt.Sprintf("/v1/admin/users/%d/points/adjust", ua.ID)
+	refused := call("POST", ah, adjustPath, `{"request_no":"low-balance","delta":"-1","reason":"test"}`, "owner", "", 409)
+	has(refused, "insufficient_points", true)
+	var logs int
+	must(t, pool.QueryRow("SELECT COUNT(*) FROM point_log WHERE tenant_id=? AND source_no='low-balance'", a.ID).Scan(&logs))
+	if logs != 0 {
+		t.Fatal("rejected adjustment wrote a ledger entry")
+	}
+	// A positive credit can repay an existing debt in instalments.
+	_, err = pool.Exec("UPDATE user SET available_points=-2 WHERE tenant_id=? AND id=?", a.ID, ua.ID)
+	must(t, err)
+	for _, credit := range []struct{ no, balance string }{{"partial-credit", "-1.0000"}, {"final-credit", "0.0000"}} {
+		doc := fmt.Sprintf(`{"request_no":"%s","delta":"1","reason":"credit"}`, credit.no)
+		has(call("POST", ah, adjustPath, doc, "owner", "", 200), credit.balance, true)
+	}
+	for _, adj := range []struct{ host, path, login, role string }{
+		{ph, fmt.Sprintf("/v1/admin/tenants/%d/users/%d/points/adjust", a.ID, ua.ID), account, "platform_admin"},
+		{ah, fmt.Sprintf("/v1/admin/users/%d/points/adjust", ua.ID), "owner", "tenant_admin"},
+	} {
+		body := fmt.Sprintf(`{"request_no":"%s","delta":"1","reason":"audit test"}`, adj.role)
+		call("POST", adj.host, adj.path, body, adj.login, "", 200)
+		var role string
+		must(t, pool.QueryRow("SELECT actor_type FROM point_log WHERE tenant_id=? AND account_id=? AND source_no=?", a.ID, ua.ID, adj.role).Scan(&role))
+		if role != adj.role {
+			t.Fatalf("expected %s adjustment, got %s", adj.role, role)
+		}
+	}
 	// Administrator directories obey the server-resolved tenant even when ids are known.
 	userPath := fmt.Sprintf("/v1/admin/users/%d/status", ua.ID)
 	has(call("GET", bh, "/v1/admin/users?q=customer", "", "owner", "", 200), "customer", false)
@@ -146,7 +177,33 @@ func TestOperatingRules(t *testing.T) {
 	call("PUT", bh, fmt.Sprintf("/v1/admin/admins/%d/status", readerID), `{"status":"disabled"}`, "owner", "", 404)
 	call("PUT", ah, fmt.Sprintf("/v1/admin/admins/%d/status", readerID), `{"status":"disabled"}`, "owner", "", 204)
 	call("GET", ah, tenantMenu, "", "reader", "", 401)
-	must(t, app.EnableImage(ctx, db, a.SN))
+	grantPath := "/v1/admin/tenants/" + a.SN + "/image-grant"
+	call("PUT", ph, grantPath, `{"granted":true}`, account, "", 204)
+	var granted, enabled, memberEnabled bool
+	must(t, pool.QueryRow("SELECT granted,enabled FROM tenant_app WHERE tenant_id=? AND app_code='image'", a.ID).Scan(&granted, &enabled))
+	must(t, pool.QueryRow("SELECT EXISTS(SELECT 1 FROM membership_plan_app pa JOIN membership_plan p ON p.tenant_id=pa.tenant_id AND p.id=pa.plan_id WHERE p.tenant_id=? AND p.is_default=1 AND pa.app_code='image')", a.ID).Scan(&memberEnabled))
+	if !granted || enabled || memberEnabled {
+		t.Fatal("platform grant must not activate the tenant app or assign it to members")
+	}
+	call("PUT", ph, grantPath, `{"granted":false}`, account, "", 204)
+	call("PUT", ph, grantPath, `{"granted":true}`, account, "", 204)
+	must(t, pool.QueryRow("SELECT granted,enabled FROM tenant_app WHERE tenant_id=? AND app_code='image'", a.ID).Scan(&granted, &enabled))
+	if !granted || enabled {
+		t.Fatal("regrant must preserve the tenant's disabled state")
+	}
+	has(call("GET", ah, tenantMenu, "", "owner", "", 200), "image-prices", true)
+	settingsPath := "/v1/admin/image-settings"
+	imageSettings := call("GET", ah, settingsPath, "", "owner", "", 200)
+	has(imageSettings, `"granted":true`, true)
+	has(imageSettings, `"enabled":false`, true)
+	has(imageSettings, `"default_member_enabled":false`, true)
+	call("PUT", ah, settingsPath+"/application", `{"enabled":true}`, "owner", "", 204)
+	call("GET", ah, "/v1/me", "", "", token, 200)
+	call("PUT", ah, settingsPath+"/default-membership", `{"enabled":true}`, "owner", "", 204)
+	has(call("GET", ah, "/v1/me", "", "", token, 200), "image", true)
+	call("PUT", ah, settingsPath+"/application", `{"enabled":false}`, "owner", "", 204)
+	has(call("GET", ah, "/v1/me", "", "", token, 200), "image", false)
+	call("PUT", ah, settingsPath+"/application", `{"enabled":true}`, "owner", "", 204)
 	insert := func(q string, args ...any) int64 {
 		t.Helper()
 		r, e := pool.Exec(q, args...)

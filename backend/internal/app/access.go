@@ -22,14 +22,21 @@ func ForUser(ctx context.Context, db *gorm.DB, tenantID, userID int64) ([]string
 	return result, nil
 }
 
-// ImageEnabled checks the application grant for administration, independent of user membership.
-func ImageEnabled(ctx context.Context, db *gorm.DB, scopeID int64) (bool, error) {
+// ImageGranted checks the platform authorization without depending on tenant
+// activation or membership-plan assignment.
+func ImageGranted(ctx context.Context, db *gorm.DB, scopeID int64) (bool, error) {
 	query := db.WithContext(ctx).Table("app a").Where("a.app_code='image' AND a.status='active'")
 	if scopeID != 0 {
 		query = query.Joins("JOIN tenant_app t ON t.app_code=a.app_code").
-			Where("t.tenant_id=? AND t.granted AND t.enabled AND (t.expires_at IS NULL OR t.expires_at>UTC_TIMESTAMP(6))", scopeID)
+			Where("t.tenant_id=? AND t.granted AND (t.expires_at IS NULL OR t.expires_at>UTC_TIMESTAMP(6))", scopeID)
 	}
 	var count int64
 	err := query.Count(&count).Error
+	return count > 0, err
+}
+
+func ImageEnabled(ctx context.Context, db *gorm.DB, tenantID int64) (bool, error) {
+	var count int64
+	err := db.WithContext(ctx).Table("tenant_app").Where("tenant_id=? AND app_code='image' AND granted=1 AND enabled=1 AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP(6))", tenantID).Count(&count).Error
 	return count > 0, err
 }

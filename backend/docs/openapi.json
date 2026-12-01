@@ -1,0 +1,3477 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "agiadmin-saas 后端接口",
+    "version": "v1",
+    "description": "使用实际部署的 Host 和端口，生产入口使用 HTTPS。每项操作列出适用入口及认证。后台按菜单权限键鉴权，所有后台写请求须使用 application/json，JSON 解码拒绝未知字段，最大 8 KiB。用户注册和登录最大 4 KiB，生图提交最大 70 KiB。每次响应带服务生成的 X-Request-ID。匹配不到路由或方法时，ServeMux 可直接返回纯文本 404 或 405。"
+  },
+  "servers": [
+    {"url":"http://localhost:8080","description":"开发平台根入口"},
+    {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+    {
+      "url": "http://localhost:8080/t/{tenantId}",
+      "description": "开发平台域名下的租户路径",
+      "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+    }
+  ],
+  "tags": [
+    {"name":"健康检查"},
+    {"name":"站点与用户"},
+    {"name":"任务与积分"},
+    {"name":"定价与人工退款"},
+    {"name":"后台运营"},
+    {"name":"模型渠道"},
+    {"name":"系统管理"}
+  ],
+  "paths": {
+    "/health/live": {
+      "get": {
+        "tags": ["健康检查"],
+        "summary": "进程存活",
+        "operationId": "liveness",
+        "description": "返回 alive。",
+        "x-route-scopes": ["root"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Health"}}}}
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": ["健康检查"],
+        "summary": "检查迁移版本及 Redis",
+        "operationId": "readiness",
+        "description": "就绪返回 ready，依赖异常返回 503 和 unavailable。",
+        "x-route-scopes": ["root"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Health"}}}},
+          "503": {"description":"依赖未就绪","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Health"}}}}
+        }
+      }
+    },
+    "/v1/site": {
+      "get": {
+        "tags": ["站点与用户"],
+        "summary": "当前站点资料",
+        "operationId": "site",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Site"}}}},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "500": {"$ref":"#/components/responses/Error500"}
+        }
+      }
+    },
+    "/v1/register": {
+      "post": {
+        "tags": ["站点与用户"],
+        "summary": "注册本站用户",
+        "operationId": "register",
+        "description": "注册与授予本站默认免费会员同一事务。账号最长 100 字节，密码 8 至 72 字节。 每站、每来源 IP、每入口每分钟 30 次。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [],
+        "responses": {
+          "201": {"description":"已创建","content":{"application/json":{"schema":{"$ref":"#/components/schemas/User"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Credentials"}}}}
+      }
+    },
+    "/v1/login": {
+      "post": {
+        "tags": ["站点与用户"],
+        "summary": "登录并取得 24 小时用户令牌",
+        "operationId": "login",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Token"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Credentials"}}}},
+        "description": "每站、每来源 IP、每入口每分钟 30 次。"
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "tags": ["站点与用户"],
+        "summary": "本人资料与当前可用应用",
+        "operationId": "profile",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"UserBearer":[]}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Me"}}}},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "500": {"$ref":"#/components/responses/Error500"}
+        }
+      }
+    },
+    "/v1/logout": {
+      "post": {
+        "tags": ["站点与用户"],
+        "summary": "撤销本次会话",
+        "operationId": "logout",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"UserBearer":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "500": {"$ref":"#/components/responses/Error500"}
+        }
+      }
+    },
+    "/v1/points": {
+      "get": {
+        "tags": ["任务与积分"],
+        "summary": "本人可用与冻结积分",
+        "operationId": "balance",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"UserBearer":[]}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Balance"}}}},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "500": {"$ref":"#/components/responses/Error500"}
+        }
+      }
+    },
+    "/v1/points/ledger": {
+      "get": {
+        "tags": ["任务与积分"],
+        "summary": "分页查询本人积分流水",
+        "operationId": "ledger",
+        "description": "按 ID 倒序，每页最多 50 条。有下一页时，将 next_before_id 作为 before_id。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"UserBearer":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Cursor"}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/PointHistoryPage"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "500": {"$ref":"#/components/responses/Error500"}
+        }
+      }
+    },
+    "/v1/tasks": {
+      "get": {
+        "tags": ["任务与积分"],
+        "summary": "本人最近三个月任务",
+        "operationId": "history",
+        "description": "按创建时间和 ID 倒序，每页最多 50 条。下一页传末项 id。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"UserBearer":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Cursor"}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Summary"}}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "500": {"$ref":"#/components/responses/Error500"}
+        }
+      }
+    },
+    "/v1/tasks/{taskNo}": {
+      "get": {
+        "tags": ["任务与积分"],
+        "summary": "按任务号查本人生图任务和结果",
+        "operationId": "taskDetail",
+        "description": "读取受理时报价及消费状态。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"UserBearer":[]}],
+        "parameters": [{"name":"taskNo","in":"path","required":true,"description":"业务任务号","schema":{"type":"string"}}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Detail"}}}},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "500": {"$ref":"#/components/responses/Error500"}
+        }
+      }
+    },
+    "/v1/image-prices": {
+      "get": {
+        "tags": ["任务与积分"],
+        "summary": "查询本站各规格的一次生成零售价",
+        "operationId": "userPrices",
+        "description": "需要租户已开通且营业，并有有效会员应用权益。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"UserBearer":[]}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/ImagePrice"}}}}
+          },
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "500": {"$ref":"#/components/responses/Error500"}
+        }
+      }
+    },
+    "/v1/image-tasks": {
+      "post": {
+        "tags": ["任务与积分"],
+        "summary": "受理生图并冻结双方积分",
+        "operationId": "submitImage",
+        "description": "每次生成按规格计价，张数还受规格上限约束。受理后冻结模型、渠道调用参数和报价，同键更改参数返回 409 idempotency_conflict。任一账户余额不足返回 409 insufficient_points。同租户、用户、操作、键及参数重放返回已有任务，created 为 false。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"UserBearer":[]}],
+        "responses": {
+          "202": {
+            "description": "已受理",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Submission"}}},
+            "headers": {"Location":{"description":"当前入口下的任务详情路径","schema":{"type":"string"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "500": {"$ref":"#/components/responses/Error500"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/ImageSubmission"}}}
+        }
+      }
+    },
+    "/v1/refund-contact": {
+      "get": {
+        "tags": ["定价与人工退款"],
+        "summary": "查询当前入口的退款联系方式",
+        "operationId": "refundContact",
+        "description": "平台和本站分别配置。未填写时对应字段返回空字符串。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Contact"}}}},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "500": {"$ref":"#/components/responses/Error500"}
+        }
+      }
+    },
+    "/v1/admin/entry": {
+      "get": {
+        "tags": ["后台运营"],
+        "summary": "查询当前管理入口名称",
+        "operationId": "entry",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Entry"}}}},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "500": {"$ref":"#/components/responses/Error500"}
+        }
+      }
+    },
+    "/v1/admin/platform/menu": {
+      "get": {
+        "tags": ["后台运营"],
+        "summary": "查询平台管理员可见菜单",
+        "operationId": "platformMenu",
+        "description": "权限键 menu。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Navigation"}}}},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "menu"
+      }
+    },
+    "/v1/admin/tenant/menu": {
+      "get": {
+        "tags": ["后台运营"],
+        "summary": "查询租户管理员可见菜单",
+        "operationId": "tenantMenu",
+        "description": "权限键 menu。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Navigation"}}}},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "menu"
+      }
+    },
+    "/v1/admin/overview": {
+      "get": {
+        "tags": ["后台运营"],
+        "summary": "统计当前入口的租户、用户、任务与管理员",
+        "operationId": "overview",
+        "description": "权限键 overview。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Overview"}}}},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "overview"
+      }
+    },
+    "/v1/admin/admins": {
+      "get": {
+        "tags": ["后台运营"],
+        "summary": "分页查询管理员",
+        "operationId": "listadmins",
+        "description": "权限键 admins。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AccountRowPage"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "admins"
+      },
+      "post": {
+        "tags": ["后台运营"],
+        "summary": "创建管理员",
+        "operationId": "createadmins",
+        "description": "权限键 admins-assign。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "admins-assign",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AdminInput"}}}}
+      }
+    },
+    "/v1/admin/admins/{id}/status": {
+      "put": {
+        "tags": ["后台运营"],
+        "summary": "启停管理员",
+        "operationId": "statusadmins",
+        "description": "仅负责人可启停其他负责人，禁止停用本人。 权限键 admins-status。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "admins-status",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/StatusInput"}}}}
+      }
+    },
+    "/v1/admin/admins/{id}/role": {
+      "put": {
+        "tags": ["后台运营"],
+        "summary": "分配管理员角色",
+        "operationId": "assignAdminRole",
+        "description": "在当前作用域内替换该管理员的角色。禁止修改本人的角色，只有负责人可指派或更换其他负责人。 权限键 admins-assign。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "admins-assign",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["role"],"additionalProperties":false,"properties":{"role":{"type":"string"}}}}}}
+      }
+    },
+    "/v1/admin/tenants": {
+      "get": {
+        "tags": ["后台运营"],
+        "summary": "分页查询租户",
+        "operationId": "listtenants",
+        "description": "权限键 tenants。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/TenantRowPage"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "tenants"
+      },
+      "post": {
+        "tags": ["后台运营"],
+        "summary": "创建租户",
+        "operationId": "createtenants",
+        "description": "开站时初始化品牌、负责人、免费会员及基础运营配置。 权限键 tenants-create。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "tenants-create",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/TenantInput"}}}}
+      }
+    },
+    "/v1/admin/tenants/{id}/status": {
+      "put": {
+        "tags": ["后台运营"],
+        "summary": "启停租户",
+        "operationId": "statustenants",
+        "description": "权限键 tenants-status。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "tenants-status",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/StatusInput"}}}}
+      }
+    },
+    "/v1/admin/users": {
+      "get": {
+        "tags": ["后台运营"],
+        "summary": "分页查询本站用户",
+        "operationId": "listusers",
+        "description": "权限键 users。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AccountRowPage"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "users"
+      },
+      "post": {
+        "tags": ["后台运营"],
+        "summary": "创建本站用户",
+        "operationId": "createusers",
+        "description": "权限键 users-create。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "users-create",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Credentials"}}}}
+      }
+    },
+    "/v1/admin/users/{id}/status": {
+      "put": {
+        "tags": ["后台运营"],
+        "summary": "启停本站用户",
+        "operationId": "statususers",
+        "description": "停用时撤销本站用户会话。 权限键 users-status。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "users-status",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/StatusInput"}}}}
+      }
+    },
+    "/v1/admin/security": {
+      "put": {
+        "tags": ["后台运营"],
+        "summary": "修改本人后台密码",
+        "operationId": "changePassword",
+        "description": "新密码 8 至 72 字节，改后请求使用新密码。 权限键 security。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "security",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/NewPassword"}}}}
+      }
+    },
+    "/v1/admin/tenants/{sn}/image-grant": {
+      "put": {
+        "tags": ["后台运营"],
+        "summary": "授予或收回租户生图权限",
+        "operationId": "grantImage",
+        "description": "sn 为租户编码。 权限键 tenants-image-grant。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"name":"sn","in":"path","required":true,"description":"租户编码","schema":{"type":"string"}}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "tenants-image-grant",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Grant"}}}}
+      }
+    },
+    "/v1/admin/site-settings": {
+      "get": {
+        "tags": ["后台运营"],
+        "summary": "查看站点品牌",
+        "operationId": "getSiteSettings",
+        "description": "权限键 site-settings。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Brand"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "site-settings"
+      },
+      "put": {
+        "tags": ["后台运营"],
+        "summary": "保存站名与联系方式",
+        "operationId": "putSiteSettings",
+        "description": "权限键 site-settings-write。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "site-settings-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/BrandInput"}}}}
+      }
+    },
+    "/v1/admin/users/{user}/points/adjust": {
+      "post": {
+        "tags": ["定价与人工退款"],
+        "summary": "人工调整用户积分",
+        "operationId": "tenantAdjust",
+        "description": "同用户同 request_no 重放仅记账一次。重放返回当前可用余额。扣减后余额不足返回 409。 权限键 points-adjust。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "description": "站内用户 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/PointAdjustmentResult"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "points-adjust",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/PointAdjustment"}}}
+        }
+      }
+    },
+    "/v1/admin/tenants/{tenant}/users/{user}/points/adjust": {
+      "post": {
+        "tags": ["定价与人工退款"],
+        "summary": "人工调整用户积分",
+        "operationId": "platformAdjust",
+        "description": "同用户同 request_no 重放仅记账一次。重放返回当前可用余额。扣减后余额不足返回 409。 权限键 points-adjust。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "description": "目标租户 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "description": "站内用户 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/PointAdjustmentResult"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "points-adjust",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/PointAdjustment"}}}
+        }
+      }
+    },
+    "/v1/admin/channels": {
+      "get": {
+        "tags": ["模型渠道"],
+        "summary": "查询模型渠道",
+        "operationId": "getChannel",
+        "description": "权限键 channels。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Channel"}}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "channels"
+      },
+      "post": {
+        "tags": ["模型渠道"],
+        "summary": "新增模型渠道",
+        "operationId": "postChannel",
+        "description": "权限键 channels-write。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "201": {"description":"已创建","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Channel"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "channels-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ChannelInput"}}}}
+      }
+    },
+    "/v1/admin/channels/{id}": {
+      "put": {
+        "tags": ["模型渠道"],
+        "summary": "修改模型渠道",
+        "operationId": "putChannel",
+        "description": "secret_ref 留空保留旧引用，仅返回 secret_configured。 权限键 channels-write。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Channel"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "channels-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ChannelInput"}}}}
+      }
+    },
+    "/v1/admin/channels/{channel}/specs": {
+      "get": {
+        "tags": ["模型渠道"],
+        "summary": "查询渠道规格",
+        "operationId": "getSpec",
+        "description": "权限键 channels。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "description": "渠道 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Spec"}}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "channels"
+      },
+      "post": {
+        "tags": ["模型渠道"],
+        "summary": "新增渠道规格",
+        "operationId": "postSpec",
+        "description": "权限键 channels-write。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "description": "渠道 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "201": {"description":"已创建","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Spec"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "channels-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/SpecInput"}}}}
+      }
+    },
+    "/v1/admin/channels/{channel}/specs/{id}": {
+      "put": {
+        "tags": ["模型渠道"],
+        "summary": "修改渠道规格",
+        "operationId": "putSpec",
+        "description": "权限键 channels-write。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "description": "渠道 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Spec"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "channels-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/SpecInput"}}}}
+      }
+    },
+    "/v1/admin/image-prices": {
+      "get": {
+        "tags": ["定价与人工退款"],
+        "summary": "查询规格有效价格",
+        "operationId": "adminPrices",
+        "description": "平台同时返回供货价。租户返回本站零售价。 权限键 image-prices。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/AdminImagePrice"}}}}
+          },
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "image-prices"
+      }
+    },
+    "/v1/admin/image-prices/{spec}": {
+      "put": {
+        "tags": ["定价与人工退款"],
+        "summary": "设置规格报价",
+        "operationId": "setPrice",
+        "description": "retail_points 必填，平台可同时设置 supply_points。积分用十进制字符串，最多四位小数，零价有效。 权限键 image-prices-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "spec",
+            "in": "path",
+            "required": true,
+            "description": "规格 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "image-prices-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PriceSettings"}}}}
+      }
+    },
+    "/v1/admin/image-settings": {
+      "get": {
+        "tags": ["定价与人工退款"],
+        "summary": "查询本站生图授权、营业及默认会员权益",
+        "operationId": "imageSettings",
+        "description": "权限键 image-settings。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/ImageSettings"}}}
+          },
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "image-settings"
+      }
+    },
+    "/v1/admin/image-settings/application": {
+      "put": {
+        "tags": ["定价与人工退款"],
+        "summary": "启停本站生图营业",
+        "operationId": "setImageEnabled",
+        "description": "须有当前有效平台授权。 权限键 image-settings-write。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "image-settings-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Enabled"}}}}
+      }
+    },
+    "/v1/admin/image-settings/default-membership": {
+      "put": {
+        "tags": ["定价与人工退款"],
+        "summary": "设置默认免费会员生图权益",
+        "operationId": "setMemberImage",
+        "description": "须有当前有效平台授权。 权限键 image-settings-write。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "image-settings-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Enabled"}}}}
+      }
+    },
+    "/v1/admin/refund-contact": {
+      "put": {
+        "tags": ["定价与人工退款"],
+        "summary": "整体保存当前入口的退款联系方式",
+        "operationId": "setRefundContact",
+        "description": "二维码支持本站绝对路径或 HTTPS 地址，微信号为文本。提交 {} 清空两项。 权限键 refund-contact-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "refund-contact-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ContactInput"}}}}
+      }
+    },
+    "/v1/admin/tenants/{tenant}/refund-records": {
+      "post": {
+        "tags": ["定价与人工退款"],
+        "summary": "登记已线下退回的现金",
+        "operationId": "platformRefund",
+        "description": "同一退款号支持重放。已有冻结时返回 pending，待结清后用原参数和 finish_pending=true 办结。ban 默认为 false。 权限键 refund-records。",
+        "x-route-scopes": ["platform"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "description": "目标租户 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/RefundResult"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "refund-records",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ManualRefund"}}}}
+      }
+    },
+    "/v1/admin/refund-records": {
+      "post": {
+        "tags": ["定价与人工退款"],
+        "summary": "登记已线下退回的现金",
+        "operationId": "tenantRefund",
+        "description": "同一退款号支持重放。已有冻结时返回 pending，待结清后用原参数和 finish_pending=true 办结。ban 默认为 false。 权限键 refund-records。",
+        "x-route-scopes": ["tenant"],
+        "servers": [
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/RefundResult"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "refund-records",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ManualRefund"}}}}
+      }
+    },
+    "/v1/admin/system/roles": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "分页查询角色及菜单权限",
+        "operationId": "getRole",
+        "description": "权限键 roles。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/RolePage"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "roles"
+      },
+      "post": {
+        "tags": ["系统管理"],
+        "summary": "新增角色及菜单权限",
+        "operationId": "postRole",
+        "description": "权限键 roles-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "roles-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/RoleInput"}}}}
+      }
+    },
+    "/v1/admin/system/roles/{id}": {
+      "put": {
+        "tags": ["系统管理"],
+        "summary": "更新角色及菜单权限",
+        "operationId": "putRole",
+        "description": "权限键 roles-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "roles-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/RoleInput"}}}}
+      }
+    },
+    "/v1/admin/system/menus": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "分页查询菜单",
+        "operationId": "getMenu",
+        "description": "权限键 menus。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/MenuPage"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "menus"
+      },
+      "post": {
+        "tags": ["系统管理"],
+        "summary": "新增菜单",
+        "operationId": "postMenu",
+        "description": "权限键 menus-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "menus-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/MenuInput"}}}}
+      }
+    },
+    "/v1/admin/system/menus/{id}": {
+      "put": {
+        "tags": ["系统管理"],
+        "summary": "更新菜单",
+        "operationId": "putMenu",
+        "description": "权限键 menus-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "menus-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/MenuInput"}}}}
+      }
+    },
+    "/v1/admin/system/departments": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "分页查询部门",
+        "operationId": "getDepartment",
+        "description": "权限键 departments。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/DepartmentPage"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "departments"
+      },
+      "post": {
+        "tags": ["系统管理"],
+        "summary": "新增部门",
+        "operationId": "postDepartment",
+        "description": "权限键 departments-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "departments-write",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/DepartmentInput"}}}
+        }
+      }
+    },
+    "/v1/admin/system/departments/{id}": {
+      "put": {
+        "tags": ["系统管理"],
+        "summary": "更新部门",
+        "operationId": "putDepartment",
+        "description": "权限键 departments-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "departments-write",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/DepartmentInput"}}}
+        }
+      }
+    },
+    "/v1/admin/system/posts": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "分页查询岗位",
+        "operationId": "getPost",
+        "description": "权限键 posts。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PostPage"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "posts"
+      },
+      "post": {
+        "tags": ["系统管理"],
+        "summary": "新增岗位",
+        "operationId": "postPost",
+        "description": "权限键 posts-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "posts-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PostInput"}}}}
+      }
+    },
+    "/v1/admin/system/posts/{id}": {
+      "put": {
+        "tags": ["系统管理"],
+        "summary": "更新岗位",
+        "operationId": "putPost",
+        "description": "权限键 posts-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "posts-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PostInput"}}}}
+      }
+    },
+    "/v1/admin/system/dicts": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "分页查询字典类型",
+        "operationId": "getDictType",
+        "description": "权限键 dicts。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/DictTypePage"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "dicts"
+      },
+      "post": {
+        "tags": ["系统管理"],
+        "summary": "新增字典类型",
+        "operationId": "postDictType",
+        "description": "权限键 dicts-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "dicts-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/DictTypeInput"}}}}
+      }
+    },
+    "/v1/admin/system/dicts/{id}": {
+      "put": {
+        "tags": ["系统管理"],
+        "summary": "更新字典类型",
+        "operationId": "putDictType",
+        "description": "权限键 dicts-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "dicts-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/DictTypeInput"}}}}
+      }
+    },
+    "/v1/admin/system/configs": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "分页查询系统参数",
+        "operationId": "getConfig",
+        "description": "权限键 configs。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ConfigPage"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "configs"
+      },
+      "post": {
+        "tags": ["系统管理"],
+        "summary": "新增系统参数",
+        "operationId": "postConfig",
+        "description": "权限键 configs-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "configs-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ConfigInput"}}}}
+      }
+    },
+    "/v1/admin/system/configs/{id}": {
+      "put": {
+        "tags": ["系统管理"],
+        "summary": "更新系统参数",
+        "operationId": "putConfig",
+        "description": "权限键 configs-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "configs-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ConfigInput"}}}}
+      }
+    },
+    "/v1/admin/system/notices": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "分页查询公告",
+        "operationId": "getNotice",
+        "description": "权限键 notices。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/NoticePage"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "notices"
+      },
+      "post": {
+        "tags": ["系统管理"],
+        "summary": "新增公告",
+        "operationId": "postNotice",
+        "description": "权限键 notices-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "notices-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/NoticeInput"}}}}
+      }
+    },
+    "/v1/admin/system/notices/{id}": {
+      "put": {
+        "tags": ["系统管理"],
+        "summary": "更新公告",
+        "operationId": "putNotice",
+        "description": "权限键 notices-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "notices-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/NoticeInput"}}}}
+      }
+    },
+    "/v1/admin/system/jobs": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "分页查询定时任务配置",
+        "operationId": "getJob",
+        "description": "权限键 jobs。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/JobPage"}}}},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "jobs"
+      },
+      "post": {
+        "tags": ["系统管理"],
+        "summary": "新增定时任务配置",
+        "operationId": "postJob",
+        "description": "权限键 jobs-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "jobs-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/JobInput"}}}}
+      }
+    },
+    "/v1/admin/system/jobs/{id}": {
+      "put": {
+        "tags": ["系统管理"],
+        "summary": "更新定时任务配置",
+        "operationId": "putJob",
+        "description": "权限键 jobs-write。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "jobs-write",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/JobInput"}}}}
+      }
+    },
+    "/v1/admin/system/roles/options": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "列出可用角色选项",
+        "operationId": "roleOptions",
+        "description": "权限键 admins-assign。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Role"}}}}
+          },
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "admins-assign"
+      }
+    },
+    "/v1/admin/system/menus/options": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "读取当前作用域的完整菜单和操作树节点",
+        "operationId": "menuOptions",
+        "description": "具有 roles 或 menus 权限即可读取，按 parent_id 组装树。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Menu"}}}}
+          },
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "roles|menus"
+      }
+    },
+    "/v1/admin/system/operation-logs": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "分页查询后台操作日志",
+        "operationId": "listOperationLog",
+        "description": "权限键 operation-logs。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/OperationLogPage"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "operation-logs"
+      }
+    },
+    "/v1/admin/system/login-logs": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "分页查询后台认证日志",
+        "operationId": "listLoginLog",
+        "description": "权限键 login-logs。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"},{"$ref":"#/components/parameters/Search"}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/LoginLogPage"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "login-logs"
+      }
+    },
+    "/v1/admin/system/online-users": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "分页查询有效用户会话",
+        "operationId": "listOnlineUser",
+        "description": "权限键 online-users。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [{"$ref":"#/components/parameters/Page"}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/OnlineUserPage"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "online-users"
+      }
+    },
+    "/v1/admin/system/online-users/{id}/revoke": {
+      "post": {
+        "tags": ["系统管理"],
+        "summary": "撤销指定用户会话",
+        "operationId": "revokeSession",
+        "description": "路径 id 为 session_id，请求体传 {}。 权限键 online-users-revoke。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "记录 ID",
+            "schema": {"type":"integer","format":"int64","minimum":1}
+          }
+        ],
+        "responses": {
+          "204": {"description":"成功，无响应体"},
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "415": {"$ref":"#/components/responses/Error415"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "online-users-revoke",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Empty"}}}}
+      }
+    },
+    "/v1/admin/system/codegen": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "查看数据库表元数据",
+        "operationId": "codegen",
+        "description": "实现仅列出表名、注释和创建时间。租户入口注册了该路径，但固定拒绝访问并返回 403。 权限键 codegen。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [{"url":"http://localhost:8080","description":"开发平台根入口"}],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/CodegenTable"}}}}
+          },
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "codegen"
+      }
+    },
+    "/v1/admin/system/monitor": {
+      "get": {
+        "tags": ["系统管理"],
+        "summary": "查询作用域统计与依赖状态",
+        "operationId": "monitor",
+        "description": "租户返回本站统计，tables 为 0。Redis 检查失败时 redis 为 false。 权限键 monitor。",
+        "x-route-scopes": ["platform","tenant"],
+        "servers": [
+          {"url":"http://localhost:8080","description":"开发平台根入口"},
+          {"url":"http://demo.localhost:8080","description":"开发租户子域名，可替换为已验证的租户独立域名"},
+          {
+            "url": "http://localhost:8080/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {"tenantId":{"default":"1","description":"当前租户的实际 ID"}}
+          }
+        ],
+        "security": [{"AdminBasic":[]}],
+        "responses": {
+          "200": {"description":"成功","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Monitor"}}}},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        },
+        "x-permission": "monitor"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "AdminBasic": {"type":"http","scheme":"basic","description":"当前作用域管理员的账号密码。失败按作用域及来源 IP 限流，每分钟 30 次。"},
+      "UserBearer": {"type":"http","scheme":"bearer","bearerFormat":"JWT","description":"本站登录签发的用户令牌"}
+    },
+    "parameters": {
+      "Page": {
+        "name": "page",
+        "in": "query",
+        "description": "每页 20 项",
+        "schema": {"type":"integer","default":1,"minimum":1,"maximum":1000000}
+      },
+      "Search": {"name":"q","in":"query","description":"去首尾空白后最多 300 字节","schema":{"type":"string"}},
+      "Cursor": {"name":"before_id","in":"query","schema":{"type":"integer","format":"int64","minimum":1}}
+    },
+    "responses": {
+      "Error400": {
+        "description": "参数无效。invalid_input、invalid_role 或 invalid_cursor。",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error401": {
+        "description": "凭据缺失、无效或已撤销。invalid_credentials。",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error403": {
+        "description": "权限或应用授权不足。forbidden 或 image_access_required。",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error404": {
+        "description": "租户入口、资源或其归属记录不存在。not_found。",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error409": {
+        "description": "重复、幂等键内容冲突或余额不足。already_exists、conflict、idempotency_conflict 或 insufficient_points。",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error415": {
+        "description": "管理写操作要求 application/json。json_required。",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error429": {
+        "description": "来源 IP 在当前作用域触发限流。too_many_requests。",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}},
+        "headers": {"Retry-After":{"description":"重试前等待的秒数","schema":{"type":"integer","example":60}}}
+      },
+      "Error500": {
+        "description": "内部错误。internal_error。",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      },
+      "Error503": {
+        "description": "限流服务暂不可用。temporarily_unavailable。",
+        "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+      }
+    },
+    "schemas": {
+      "Site": {
+        "type": "object",
+        "properties": {"id":{"type":"integer","format":"int64"},"sn":{"type":"string"},"name":{"type":"string"}},
+        "required": ["id","sn","name"]
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"integer","format":"int64"},
+          "tenant_id": {"type":"integer","format":"int64"},
+          "account": {"type":"string"}
+        },
+        "required": ["id","tenant_id","account"]
+      },
+      "Overview": {
+        "type": "object",
+        "properties": {
+          "tenants": {"type":"integer","format":"int64"},
+          "users": {"type":"integer","format":"int64"},
+          "tasks": {"type":"integer","format":"int64"},
+          "admins": {"type":"integer","format":"int64"}
+        },
+        "required": ["tenants","users","tasks","admins"]
+      },
+      "TenantRow": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "sn": {"type":"string"},
+          "name": {"type":"string"},
+          "status": {"type":"string"},
+          "image_granted": {"type":"boolean"}
+        },
+        "required": ["id","sn","name","status","image_granted"]
+      },
+      "AccountRow": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "account": {"type":"string"},
+          "role": {"type":"string"},
+          "status": {"type":"string"},
+          "available_points": {"type":"string"},
+          "frozen_points": {"type":"string"}
+        },
+        "required": ["id","account","status"]
+      },
+      "Brand": {
+        "type": "object",
+        "properties": {"name":{"type":"string"},"contact":{"type":"string"}},
+        "required": ["name","contact"]
+      },
+      "ImageSettings": {
+        "type": "object",
+        "properties": {"granted":{"type":"boolean"},"enabled":{"type":"boolean"},"default_member_enabled":{"type":"boolean"}},
+        "required": ["granted","enabled","default_member_enabled"]
+      },
+      "ImagePrice": {
+        "type": "object",
+        "properties": {
+          "spec_id": {"type":"integer","format":"int64"},
+          "model": {"type":"string"},
+          "spec_code": {"type":"string"},
+          "retail_points": {"type":"string"}
+        },
+        "required": ["spec_id","model","spec_code","retail_points"]
+      },
+      "AdminImagePrice": {
+        "type": "object",
+        "properties": {
+          "spec_id": {"type":"string","pattern":"^[0-9]+$"},
+          "model": {"type":"string"},
+          "spec_code": {"type":"string"},
+          "retail_points": {"type":"string"},
+          "supply_points": {"type":"string","description":"仅平台入口返回。"}
+        },
+        "required": ["spec_id","model","spec_code","retail_points"]
+      },
+      "PriceSettings": {
+        "type": "object",
+        "properties": {"supply_points":{"type":"string","nullable":true},"retail_points":{"type":"string","nullable":false}},
+        "required": ["retail_points"],
+        "additionalProperties": false,
+        "example": {"retail_points":"7.0000"}
+      },
+      "Balance": {
+        "type": "object",
+        "properties": {"available_points":{"type":"string"},"frozen_points":{"type":"string"}},
+        "required": ["available_points","frozen_points"]
+      },
+      "ManualRefund": {
+        "type": "object",
+        "properties": {
+          "refund_no": {"type":"string"},
+          "receipt_id": {"type":"integer","format":"int64"},
+          "amount_minor": {"type":"integer","format":"int64","minimum":1,"description":"已在线下实退的人民币金额，单位分。"},
+          "payer_ref": {"type":"string"},
+          "proof_ref": {"type":"string"},
+          "ban": {"type":"boolean"},
+          "finish_pending": {"type":"boolean"}
+        },
+        "required": ["refund_no","receipt_id","amount_minor","payer_ref","proof_ref"],
+        "additionalProperties": false,
+        "example": {
+          "refund_no": "R-001",
+          "receipt_id": 123,
+          "amount_minor": 4000,
+          "payer_ref": "service-wechat",
+          "proof_ref": "transfer-001",
+          "ban": false
+        }
+      },
+      "RefundResult": {
+        "type": "object",
+        "properties": {"refund_no":{"type":"string"},"account_action":{"type":"string"}},
+        "required": ["refund_no","account_action"]
+      },
+      "Contact": {
+        "type": "object",
+        "properties": {"qr_image":{"type":"string"},"wechat":{"type":"string"}},
+        "required": ["qr_image","wechat"]
+      },
+      "PointEntry": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "source_type": {"type":"string"},
+          "source_no": {"type":"string"},
+          "entry_type": {"type":"string"},
+          "available_delta": {"type":"string"},
+          "available_after": {"type":"string"},
+          "frozen_delta": {"type":"string"},
+          "frozen_after": {"type":"string"},
+          "actor_type": {"type":"string"},
+          "reason": {"type":"string"},
+          "created_at": {"type":"string","format":"date-time"}
+        },
+        "required": [
+          "id",
+          "source_type",
+          "source_no",
+          "entry_type",
+          "available_delta",
+          "available_after",
+          "frozen_delta",
+          "frozen_after",
+          "actor_type",
+          "reason",
+          "created_at"
+        ]
+      },
+      "PointHistoryPage": {
+        "type": "object",
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/PointEntry"}},
+          "next_before_id": {"type":"string"}
+        },
+        "required": ["items"]
+      },
+      "PointAdjustment": {
+        "type": "object",
+        "properties": {
+          "request_no": {"type":"string","pattern":"^[A-Za-z0-9._:-]{8,96}$"},
+          "delta": {"type":"string","description":"非零有符号十进制积分字符串，最多四位小数。"},
+          "reason": {"type":"string"}
+        },
+        "required": ["request_no","delta","reason"],
+        "additionalProperties": false,
+        "example": {"request_no":"adjust-0001","delta":"2.5000","reason":"人工补发积分"}
+      },
+      "PointAdjustmentResult": {
+        "type": "object",
+        "properties": {"request_no":{"type":"string"},"delta":{"type":"string"},"available_points":{"type":"string"}},
+        "required": ["request_no","delta","available_points"]
+      },
+      "Channel": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "code": {"type":"string"},
+          "app_code": {"type":"string"},
+          "provider_type": {"type":"string"},
+          "endpoint": {"type":"string"},
+          "status": {"type":"string"},
+          "secret_configured": {"type":"boolean"}
+        },
+        "required": ["id","code","app_code","provider_type","endpoint","status","secret_configured"]
+      },
+      "ChannelInput": {
+        "type": "object",
+        "properties": {
+          "code": {"type":"string"},
+          "app_code": {"type":"string"},
+          "provider_type": {"type":"string"},
+          "endpoint": {"type":"string"},
+          "secret_ref": {"type":"string","writeOnly":true},
+          "status": {"type":"string"}
+        },
+        "required": ["code","app_code","provider_type","endpoint","status"],
+        "additionalProperties": false
+      },
+      "Spec": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "channel_id": {"type":"string","pattern":"^[0-9]+$"},
+          "spec_code": {"type":"string"},
+          "model": {"type":"string"},
+          "meter_unit": {"type":"string"},
+          "cost": {"type":"string"},
+          "cost_unit": {"type":"string"},
+          "default_supply": {"type":"string"},
+          "default_retail": {"type":"string"},
+          "max_quantity": {"type":"integer"},
+          "status": {"type":"string"}
+        },
+        "required": [
+          "id",
+          "channel_id",
+          "spec_code",
+          "model",
+          "meter_unit",
+          "cost",
+          "cost_unit",
+          "default_supply",
+          "default_retail",
+          "max_quantity",
+          "status"
+        ]
+      },
+      "SpecInput": {
+        "type": "object",
+        "properties": {
+          "spec_code": {"type":"string"},
+          "model": {"type":"string"},
+          "meter_unit": {"type":"string"},
+          "cost": {"type":"string"},
+          "cost_unit": {"type":"string"},
+          "default_supply": {"type":"string"},
+          "default_retail": {"type":"string"},
+          "max_quantity": {"type":"integer","maximum":10000},
+          "status": {"type":"string"}
+        },
+        "required": [
+          "spec_code",
+          "model",
+          "meter_unit",
+          "cost",
+          "cost_unit",
+          "default_supply",
+          "default_retail",
+          "max_quantity",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "Summary": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"integer","format":"int64"},
+          "task_no": {"type":"string"},
+          "app_code": {"type":"string"},
+          "status": {"type":"string"},
+          "progress": {"type":"integer"},
+          "created_at": {"type":"string","format":"date-time"}
+        },
+        "required": ["id","task_no","app_code","status","progress","created_at"]
+      },
+      "Result": {
+        "type": "object",
+        "properties": {"output_index":{"type":"integer"},"transfer_status":{"type":"string"},"object_key":{"type":"string"}},
+        "required": ["output_index","transfer_status"]
+      },
+      "Detail": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"integer","format":"int64"},
+          "task_no": {"type":"string"},
+          "app_code": {"type":"string"},
+          "status": {"type":"string"},
+          "progress": {"type":"integer"},
+          "estimated_points": {"type":"string"},
+          "actual_points": {"type":"string"},
+          "created_at": {"type":"string","format":"date-time"},
+          "finished_at": {"type":"string","format":"date-time"},
+          "prompt": {"type":"string"},
+          "params": {"description":"JSON 值。"},
+          "requested_count": {"type":"integer"},
+          "spec_id": {"type":"integer","format":"int64"},
+          "model": {"type":"string"},
+          "retail_points": {"type":"string"},
+          "billing_status": {"type":"string"},
+          "results": {"type":"array","items":{"$ref":"#/components/schemas/Result"}}
+        },
+        "required": [
+          "id",
+          "task_no",
+          "app_code",
+          "status",
+          "progress",
+          "estimated_points",
+          "actual_points",
+          "created_at",
+          "prompt",
+          "params",
+          "requested_count",
+          "spec_id",
+          "model",
+          "retail_points",
+          "billing_status",
+          "results"
+        ]
+      },
+      "Submission": {
+        "type": "object",
+        "properties": {
+          "task_no": {"type":"string"},
+          "status": {"type":"string"},
+          "progress": {"type":"integer"},
+          "spec_id": {"type":"integer","format":"int64"},
+          "model": {"type":"string"},
+          "requested_count": {"type":"integer"},
+          "retail_points": {"type":"string"},
+          "created": {"type":"boolean"}
+        },
+        "required": ["task_no","status","progress","spec_id","model","requested_count","retail_points","created"],
+        "example": {
+          "task_no": "task_example",
+          "spec_id": 1,
+          "status": "queued",
+          "progress": 0,
+          "model": "demo",
+          "requested_count": 2,
+          "retail_points": "5.0000",
+          "created": true
+        }
+      },
+      "Role": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "code": {"type":"string"},
+          "name": {"type":"string"},
+          "description": {"type":"string"},
+          "status": {"type":"string"},
+          "menu_keys": {"type":"array","items":{"type":"string"},"nullable":true}
+        },
+        "required": ["id","code","name","description","status","menu_keys"]
+      },
+      "RoleInput": {
+        "type": "object",
+        "properties": {
+          "code": {"type":"string"},
+          "name": {"type":"string"},
+          "description": {"type":"string"},
+          "status": {"type":"string"},
+          "menu_keys": {"type":"array","items":{"type":"string"},"description":"指定数组时在事务中替换本站勾选。空数组撤销所有授权，省略字段保留已有授权。负责人须保留角色管理页与角色授权操作。"}
+        },
+        "required": ["code","name"],
+        "additionalProperties": false,
+        "example": {"name":"工作台查看员","code":"dashboard_reader","status":"active","menu_keys":["overview"]}
+      },
+      "Menu": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "parent_id": {"type":"string","pattern":"^[0-9]+$"},
+          "menu_key": {"type":"string"},
+          "name": {"type":"string"},
+          "route_path": {"type":"string"},
+          "icon": {"type":"string"},
+          "permission": {"type":"string"},
+          "menu_type": {"type":"string"},
+          "sort": {"type":"integer"},
+          "visible": {"type":"boolean"},
+          "status": {"type":"string"}
+        },
+        "required": ["id","menu_key","name","route_path","icon","permission","menu_type","sort","visible","status"]
+      },
+      "MenuInput": {
+        "type": "object",
+        "properties": {
+          "parent_id": {"oneOf":[{"type":"integer","format":"int64","minimum":1,"nullable":true},{"type":"string","pattern":"^[1-9][0-9]*$"}],"description":"本站父节点 ID，顶级菜单可省略"},
+          "menu_key": {"type":"string"},
+          "name": {"type":"string"},
+          "route_path": {"type":"string"},
+          "icon": {"type":"string"},
+          "permission": {"type":"string"},
+          "menu_type": {"type":"string"},
+          "sort": {"type":"integer"},
+          "visible": {"type":"boolean","nullable":true},
+          "status": {"type":"string"}
+        },
+        "required": ["menu_key","name"],
+        "additionalProperties": false
+      },
+      "Department": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "parent_id": {"type":"string","pattern":"^[0-9]+$"},
+          "name": {"type":"string"},
+          "leader": {"type":"string"},
+          "phone": {"type":"string"},
+          "email": {"type":"string"},
+          "sort": {"type":"integer"},
+          "status": {"type":"string"}
+        },
+        "required": ["id","name","leader","phone","email","sort","status"]
+      },
+      "DepartmentInput": {
+        "type": "object",
+        "properties": {
+          "parent_id": {"type":"integer","format":"int64","nullable":true},
+          "name": {"type":"string"},
+          "leader": {"type":"string"},
+          "phone": {"type":"string"},
+          "email": {"type":"string"},
+          "sort": {"type":"integer"},
+          "status": {"type":"string"}
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "Post": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "code": {"type":"string"},
+          "name": {"type":"string"},
+          "sort": {"type":"integer"},
+          "status": {"type":"string"}
+        },
+        "required": ["id","code","name","sort","status"]
+      },
+      "PostInput": {
+        "type": "object",
+        "properties": {"code":{"type":"string"},"name":{"type":"string"},"sort":{"type":"integer"},"status":{"type":"string"}},
+        "required": ["code","name"],
+        "additionalProperties": false
+      },
+      "DictType": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "type_code": {"type":"string"},
+          "name": {"type":"string"},
+          "remark": {"type":"string"},
+          "status": {"type":"string"}
+        },
+        "required": ["id","type_code","name","remark","status"]
+      },
+      "DictTypeInput": {
+        "type": "object",
+        "properties": {
+          "type_code": {"type":"string"},
+          "name": {"type":"string"},
+          "remark": {"type":"string"},
+          "status": {"type":"string"}
+        },
+        "required": ["type_code","name"],
+        "additionalProperties": false
+      },
+      "Config": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "config_key": {"type":"string"},
+          "config_value": {"type":"string"},
+          "value_type": {"type":"string"},
+          "remark": {"type":"string"},
+          "status": {"type":"string"}
+        },
+        "required": ["id","config_key","config_value","value_type","remark","status"]
+      },
+      "ConfigInput": {
+        "type": "object",
+        "properties": {
+          "config_key": {"type":"string"},
+          "config_value": {"type":"string"},
+          "value_type": {"type":"string"},
+          "remark": {"type":"string"},
+          "status": {"type":"string"}
+        },
+        "required": ["config_key"],
+        "additionalProperties": false
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "title": {"type":"string"},
+          "content": {"type":"string"},
+          "notice_type": {"type":"string"},
+          "status": {"type":"string"},
+          "publisher_type": {"type":"string"},
+          "publisher_id": {"type":"integer","format":"int64"},
+          "publish_at": {"type":"string","format":"date-time"}
+        },
+        "required": ["id","title","content","notice_type","status","publisher_type","publisher_id"]
+      },
+      "NoticeInput": {
+        "type": "object",
+        "properties": {
+          "title": {"type":"string"},
+          "content": {"type":"string"},
+          "notice_type": {"type":"string"},
+          "status": {"type":"string"},
+          "publish_at": {"type":"string","format":"date-time","nullable":true}
+        },
+        "required": ["title","content"],
+        "additionalProperties": false
+      },
+      "Job": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "job_key": {"type":"string"},
+          "name": {"type":"string"},
+          "cron_expr": {"type":"string"},
+          "handler": {"type":"string"},
+          "status": {"type":"string"},
+          "last_run_at": {"type":"string","format":"date-time"},
+          "next_run_at": {"type":"string","format":"date-time"},
+          "last_status": {"type":"string"},
+          "last_error": {"type":"string"},
+          "config_json": {"type":"string"}
+        },
+        "required": ["id","job_key","name","cron_expr","handler","status","last_status","last_error","config_json"]
+      },
+      "JobInput": {
+        "type": "object",
+        "properties": {
+          "job_key": {"type":"string"},
+          "name": {"type":"string"},
+          "cron_expr": {"type":"string"},
+          "handler": {"type":"string"},
+          "status": {"type":"string"},
+          "config_json": {"type":"string","description":"序列化的 JSON 字符串。"}
+        },
+        "required": ["job_key","name"],
+        "additionalProperties": false
+      },
+      "OperationLog": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "principal_type": {"type":"string"},
+          "principal_id": {"type":"string","pattern":"^[0-9]+$"},
+          "account": {"type":"string"},
+          "module": {"type":"string"},
+          "action": {"type":"string"},
+          "method": {"type":"string"},
+          "path": {"type":"string"},
+          "status_code": {"type":"integer"},
+          "duration_ms": {"type":"integer","format":"int64"},
+          "success": {"type":"boolean"},
+          "message": {"type":"string"},
+          "created_at": {"type":"string","format":"date-time"}
+        },
+        "required": [
+          "id",
+          "principal_type",
+          "principal_id",
+          "account",
+          "module",
+          "action",
+          "method",
+          "path",
+          "status_code",
+          "duration_ms",
+          "success",
+          "message",
+          "created_at"
+        ]
+      },
+      "LoginLog": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","pattern":"^[0-9]+$"},
+          "principal_type": {"type":"string"},
+          "principal_id": {"type":"string","pattern":"^[0-9]+$"},
+          "account": {"type":"string"},
+          "ip": {"type":"string"},
+          "user_agent": {"type":"string"},
+          "success": {"type":"boolean"},
+          "message": {"type":"string"},
+          "created_at": {"type":"string","format":"date-time"}
+        },
+        "required": ["id","principal_type","principal_id","account","ip","user_agent","success","message","created_at"]
+      },
+      "OnlineUser": {
+        "type": "object",
+        "properties": {
+          "session_id": {"type":"string","pattern":"^[0-9]+$"},
+          "tenant_id": {"type":"string","pattern":"^[0-9]+$"},
+          "user_id": {"type":"string","pattern":"^[0-9]+$"},
+          "account": {"type":"string"},
+          "expires_at": {"type":"string","format":"date-time"},
+          "created_at": {"type":"string","format":"date-time"}
+        },
+        "required": ["session_id","tenant_id","user_id","account","expires_at","created_at"]
+      },
+      "CodegenTable": {
+        "type": "object",
+        "properties": {
+          "name": {"type":"string"},
+          "comment": {"type":"string"},
+          "created_at": {"type":"string","format":"date-time"}
+        },
+        "required": ["name","comment","created_at"]
+      },
+      "Credentials": {
+        "type": "object",
+        "properties": {"account":{"type":"string"},"password":{"type":"string","format":"password","writeOnly":true}},
+        "required": ["account","password"],
+        "additionalProperties": false,
+        "example": {"account":"demo-user","password":"example-only"}
+      },
+      "ImageSubmission": {
+        "type": "object",
+        "properties": {
+          "idempotency_key": {"type":"string","description":"去首尾空白后 8 至 128 字节。"},
+          "prompt": {"type":"string","description":"去首尾空白后 1 至 20000 字节。"},
+          "params": {"description":"任意 JSON，最多 64 KiB，省略时按 {} 处理。"},
+          "spec_id": {"type":"integer","format":"int64","minimum":1},
+          "requested_count": {"type":"integer","minimum":1,"maximum":64}
+        },
+        "required": ["idempotency_key","prompt","spec_id","requested_count"],
+        "additionalProperties": false,
+        "example": {
+          "idempotency_key": "order-demo-0001",
+          "spec_id": 1,
+          "prompt": "湖畔晨光",
+          "requested_count": 2,
+          "params": {"size":"1024x1024"}
+        }
+      },
+      "Health": {"type":"object","properties":{"status":{"type":"string"}},"required":["status"]},
+      "Error": {"type":"object","properties":{"error":{"type":"string"}},"required":["error"]},
+      "Token": {"type":"object","properties":{"token":{"type":"string"}},"required":["token"]},
+      "Me": {
+        "type": "object",
+        "properties": {"user":{"$ref":"#/components/schemas/User"},"apps":{"type":"array","items":{"type":"string"}}},
+        "required": ["user","apps"]
+      },
+      "Entry": {
+        "type": "object",
+        "properties": {"scope":{"type":"string","enum":["tenant","platform"]},"name":{"type":"string"}},
+        "required": ["scope","name"]
+      },
+      "Navigation": {
+        "type": "object",
+        "properties": {
+          "scope": {"type":"string"},
+          "role": {"type":"string"},
+          "permissions": {"type":"array","items":{"type":"string"},"description":"当前生效的页面与操作权限键"},
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"key":{"type":"string"},"label":{"type":"string"}},
+              "required": ["key","label"]
+            }
+          }
+        },
+        "required": ["scope","role","items","permissions"]
+      },
+      "AdminInput": {
+        "type": "object",
+        "properties": {
+          "account": {"type":"string"},
+          "password": {"type":"string","format":"password","writeOnly":true},
+          "role": {"type":"string"}
+        },
+        "required": ["account","password","role"],
+        "additionalProperties": false
+      },
+      "TenantInput": {
+        "type": "object",
+        "properties": {
+          "sn": {"type":"string"},
+          "name": {"type":"string"},
+          "account": {"type":"string"},
+          "password": {"type":"string","format":"password","writeOnly":true}
+        },
+        "required": ["sn","name","account","password"],
+        "additionalProperties": false
+      },
+      "NewPassword": {
+        "type": "object",
+        "properties": {"password":{"type":"string","format":"password","writeOnly":true}},
+        "required": ["password"],
+        "additionalProperties": false
+      },
+      "StatusInput": {
+        "type": "object",
+        "properties": {"status":{"type":"string","enum":["active","disabled"]}},
+        "required": ["status"],
+        "additionalProperties": false
+      },
+      "Grant": {
+        "type": "object",
+        "properties": {"granted":{"type":"boolean"}},
+        "required": ["granted"],
+        "additionalProperties": false
+      },
+      "Enabled": {
+        "type": "object",
+        "properties": {"enabled":{"type":"boolean"}},
+        "required": ["enabled"],
+        "additionalProperties": false
+      },
+      "Empty": {"type":"object","properties":{},"additionalProperties":false},
+      "Monitor": {
+        "type": "object",
+        "properties": {
+          "tables": {"type":"integer","format":"int64"},
+          "users": {"type":"integer","format":"int64"},
+          "tasks": {"type":"integer","format":"int64"},
+          "operation_logs": {"type":"integer","format":"int64"},
+          "redis": {"type":"boolean"},
+          "database": {"type":"boolean"}
+        },
+        "required": ["tables","users","tasks","operation_logs","redis","database"]
+      },
+      "ContactInput": {
+        "type": "object",
+        "properties": {"qr_image":{"type":"string"},"wechat":{"type":"string"}},
+        "additionalProperties": false,
+        "example": {"wechat":"service"}
+      },
+      "BrandInput": {
+        "type": "object",
+        "properties": {"name":{"type":"string"},"contact":{"type":"string"}},
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "AccountRowPage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/AccountRow"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "TenantRowPage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/TenantRow"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "RolePage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Role"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "MenuPage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Menu"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "DepartmentPage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Department"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "PostPage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Post"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "DictTypePage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/DictType"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "ConfigPage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Config"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "NoticePage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Notice"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "JobPage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Job"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "OperationLogPage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/OperationLog"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "LoginLogPage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/LoginLog"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      },
+      "OnlineUserPage": {
+        "type": "object",
+        "required": ["items","total"],
+        "properties": {
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/OnlineUser"}},
+          "total": {"type":"integer","format":"int64"}
+        }
+      }
+    }
+  }
+}

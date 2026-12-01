@@ -2,12 +2,14 @@ package tenant
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"agiadmin/backend/internal/system"
 	driver "github.com/go-sql-driver/mysql"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -24,6 +26,17 @@ var ErrAssigned = errors.New("site code is already assigned, check the original 
 
 var slug = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
+// IsPlatformHost accepts the configured host and the loopback aliases used by
+// local Docker debugging when the configured host is localhost.
+func IsPlatformHost(platform, host string) bool {
+	platform = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(platform)), ".")
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == platform {
+		return true
+	}
+	return platform == "localhost" && (host == "127.0.0.1" || host == "::1")
+}
+
 // Create provisions a site, its root administrator and its free plan atomically.
 func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string) (Site, error) {
 	site := Site{SN: sn, Name: name}
@@ -34,7 +47,15 @@ func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string
 	if err != nil {
 		return Site{}, err
 	}
-	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// Tenant provisioning copies several scoped permission rows. A dedicated
+	// READ COMMITTED transaction avoids retaining repeatable-read gap locks
+	// across those INSERT ... SELECT statements when two sites are opened at
+	// the same time.
+	tx := db.WithContext(ctx).Begin(&sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if tx.Error != nil {
+		return Site{}, tx.Error
+	}
+	err = func() error {
 		// A repeated command must never reset the existing administrator's password.
 		if err := tx.Table("tenant").Create(&site).Error; err != nil {
 			var duplicate *driver.MySQLError
@@ -47,7 +68,9 @@ func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string
 			}
 			err = tx.Table("tenant t").Select("t.id,t.sn,t.name,a.password_hash").
 				Joins("JOIN tenant_admin a ON a.tenant_id=t.id").
-				Where("t.sn=? AND t.name=? AND a.account=? AND a.role='owner'", sn, name, account).
+				Joins("JOIN sys_admin_role ar ON ar.scope_type='tenant' AND ar.scope_id=t.id AND ar.admin_type='tenant_admin' AND ar.admin_id=a.id").
+				Joins("JOIN sys_role r ON r.id=ar.role_id AND r.scope_type=ar.scope_type AND r.scope_id=ar.scope_id AND r.code='owner' AND r.status='active'").
+				Where("t.sn=? AND t.name=? AND a.account=? AND a.status='active'", sn, name, account).
 				Take(&existing).Error
 			if err != nil || bcrypt.CompareHashAndPassword([]byte(existing.PasswordHash), []byte(password)) != nil {
 				return ErrAssigned
@@ -67,8 +90,25 @@ func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string
 		if err := tx.Exec("INSERT INTO distribution_config (tenant_id) VALUES (?)", site.ID).Error; err != nil {
 			return err
 		}
-		return tx.Exec("INSERT INTO tenant_settlement_account (tenant_id) VALUES (?)", site.ID).Error
-	})
+		if err := tx.Exec("INSERT INTO tenant_settlement_account (tenant_id) VALUES (?)", site.ID).Error; err != nil {
+			return err
+		}
+		if err := system.ProvisionTenant(ctx, tx, site.ID); err != nil {
+			return err
+		}
+		var ownerID int64
+		if err := tx.Table("tenant_admin").Select("id").Where("tenant_id=? AND account=?", site.ID, account).Take(&ownerID).Error; err != nil {
+			return err
+		}
+		return system.BindAdminRole(ctx, tx, system.TenantScope(site.ID), "tenant_admin", ownerID, "owner")
+	}()
+	if err != nil {
+		tx.Rollback()
+		return Site{}, err
+	}
+	if err := tx.Commit().Error; err != nil {
+		return Site{}, err
+	}
 	return site, err
 }
 
@@ -83,7 +123,7 @@ func Resolve(ctx context.Context, db *gorm.DB, platform, host, path string) (Sit
 		Where("t.status='active' AND (t.contract_expires_at IS NULL OR t.contract_expires_at > UTC_TIMESTAMP(6))")
 	suffix := "." + platform
 	switch {
-	case host == platform:
+	case IsPlatformHost(platform, host):
 		if !strings.HasPrefix(path, "/t/") {
 			return Site{}, "", gorm.ErrRecordNotFound
 		}

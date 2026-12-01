@@ -44,7 +44,14 @@ export async function signIn(account, password) {
   const menu = await request('admin/' + entry + '/menu', { auth })
   if (menu.scope !== entry) throw new Error('账号与后台入口不匹配。')
   authorization = auth
-  session.value = { account, role: menu.role, items: menu.items }
+  session.value = { account, role: menu.role, items: menu.items, permissions: menu.permissions }
+}
+
+export const can = (permission) => session.value?.permissions.includes(permission) ?? false
+
+export async function refreshAccess() {
+  const menu = await management(entry + '/menu')
+  if (session.value) session.value = { ...session.value, items: menu.items, role: menu.role, permissions: menu.permissions }
 }
 
 export const loadContact = () => request('refund-contact', { auth: '' })

@@ -32,6 +32,9 @@ form .el-input { --el-input-height: 40px; }
 .panel-head { justify-content: space-between; margin-bottom: 20px; }
 .panel p, .entry-card p { font-size: 14px; }
 .form-panel form { margin-top: 16px; }
+.system-form > input, .system-form textarea, .system-form select { width: 100%; min-height: 40px; border: 1px solid #c8d4cf; border-radius: 4px; background: #fff; padding: 8px 10px; font: inherit; color: inherit; }
+.system-form textarea { resize: vertical; line-height: 1.5; }
+.system-form .actions { margin-top: 16px; }
 .error { color: #a12f29; }
 .success { color: #12644e; }
 @media (max-width: 720px) {

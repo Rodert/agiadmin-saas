@@ -36,6 +36,21 @@ func Database() (*mysql.Config, error) {
 	return cfg, nil
 }
 
+// IntegrationDatabase accepts a dedicated test schema or the explicit database
+// of an isolated test environment.
+func IntegrationDatabase() (*mysql.Config, error) {
+	cfg, err := Database()
+	if err != nil {
+		return nil, err
+	}
+	if name := os.Getenv("MYSQL_TEST_DATABASE"); name != "" {
+		cfg.DBName = name
+	} else if cfg.DBName == "agiadmin" {
+		return nil, errors.New("set MYSQL_TEST_DATABASE to the migrated test database")
+	}
+	return cfg, nil
+}
+
 type Server struct {
 	Address, PlatformHost, RedisAddress, RedisPassword string
 	TokenKey                                           []byte

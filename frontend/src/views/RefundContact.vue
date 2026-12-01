@@ -1,7 +1,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
-import { loadContact, saveContact } from '../admin'
+import { can, loadContact, saveContact } from '../admin'
 defineProps({ scope: String })
 const card = ref(null)
 const busy = ref(false)
@@ -31,11 +31,11 @@ async function save() {
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <form v-if="card" @submit.prevent="save" @input="notice = ''">
       <label for="wechat">微信号</label>
-      <ElInput id="wechat" v-model="card.wechat" maxlength="128" />
+      <ElInput :readonly="!can('refund-contact-write')" id="wechat" v-model="card.wechat" maxlength="128" />
       <label for="qr-image">二维码图片地址</label>
-      <ElInput id="qr-image" v-model="card.qr_image" maxlength="512" placeholder="HTTPS 地址或本站绝对路径" />
+      <ElInput :readonly="!can('refund-contact-write')" id="qr-image" v-model="card.qr_image" maxlength="512" placeholder="HTTPS 地址或本站绝对路径" />
       <p v-if="notice" role="status" class="success">{{ notice }}</p>
-      <div class="actions"><ElButton type="primary" native-type="submit" :loading="busy">保存联系方式</ElButton></div>
+      <div v-if="can('refund-contact-write')" class="actions"><ElButton type="primary" native-type="submit" :loading="busy">保存联系方式</ElButton></div>
     </form>
     <ElButton v-else-if="error" @click="load">重试</ElButton>
     <p v-else role="status">正在加载联系方式…</p>

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
-import { loadPrices, savePrice } from '../admin'
+import { can, loadPrices, savePrice } from '../admin'
 import CrudTable from '../components/CrudTable.vue'
 
 const props = defineProps({ scope: String })
@@ -58,7 +58,7 @@ async function save() {
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-else-if="loading" role="status">正在加载规格…</p>
     <CrudTable v-else :rows="rows" :columns="columns" row-key="spec_id" empty-text="暂无启用的模型规格">
-      <template #actions="{ row }"><ElButton link type="primary" @click="edit(row)">编辑</ElButton></template>
+      <template #actions="{ row }"><ElButton v-if="can('image-prices-write')" link type="primary" @click="edit(row)">编辑</ElButton></template>
     </CrudTable>
   </section>
   <ElDialog v-model="open" title="编辑价格" width="min(440px, 92vw)" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving">
