@@ -119,7 +119,7 @@ func TestCustomAdminRoleIsTenantScopedAndEnforced(t *testing.T) {
 	call("GET", hostA, "/v1/admin/users", "", "limited", 200)
 	call("POST", hostA, "/v1/admin/users", `{}`, "limited", 403)
 	call("POST", hostA, "/v1/admin/users/1/points/adjust", `{}`, "limited", 403)
-	call("POST", hostA, "/v1/admin/refund-records", `{}`, "limited", 403)
+	call("POST", hostA, "/v1/admin/refund-records", `{}`, "limited", 404) // no system refund route
 	call("PUT", hostA, path, roleBody("users", "points-adjust", "admins-assign"), "owner", 204)
 	var nav struct {
 		Items       []struct{ Key string }

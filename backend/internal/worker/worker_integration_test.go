@@ -70,7 +70,7 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 	if err := db.Table("channel_spec").Select("id").Where("channel_id=? AND spec_code='test'", channelRow.ID).Scan(&specID).Error; err != nil {
 		t.Fatal(err)
 	}
-	user, err := identity.Register(ctx, db, site.ID, "buyer", "integration-pass")
+	user, err := identity.Register(ctx, db, site.ID, "buyer@test.com", "integration-pass")
 	if err != nil {
 		t.Fatal(err)
 	}

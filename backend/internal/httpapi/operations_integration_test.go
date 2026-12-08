@@ -119,9 +119,9 @@ func TestOperatingRules(t *testing.T) {
 		t.Fatal("cleared card contains text or an image")
 	}
 	call("PUT", ph, "/v1/admin/refund-contact", "{}", "owner", "", 401)
-	ua, err := identity.Register(ctx, db, a.ID, "customer", pass)
+	ua, err := identity.Register(ctx, db, a.ID, "customer@test.com", pass)
 	must(t, err)
-	token, err := identity.Login(ctx, db, settings.TokenKey, a.ID, "customer", pass)
+	token, err := identity.Login(ctx, db, settings.TokenKey, a.ID, "customer@test.com", pass)
 	must(t, err)
 	// A normal adjustment may spend the available amount, but cannot create debt.
 	adjustPath := fmt.Sprintf("/v1/admin/users/%d/points/adjust", ua.ID)
@@ -153,8 +153,8 @@ func TestOperatingRules(t *testing.T) {
 	}
 	// Administrator directories obey the server-resolved tenant even when ids are known.
 	userPath := fmt.Sprintf("/v1/admin/users/%d/status", ua.ID)
-	has(call("GET", bh, "/v1/admin/users?q=customer", "", "owner", "", 200), "customer", false)
-	has(call("GET", ah, "/v1/admin/users?q=customer", "", "owner", "", 200), "customer", true)
+	has(call("GET", bh, "/v1/admin/users?q=customer", "", "owner", "", 200), "customer@test.com", false)
+	has(call("GET", ah, "/v1/admin/users?q=customer", "", "owner", "", 200), "customer@test.com", true)
 	call("PUT", bh, userPath, `{"status":"disabled"}`, "owner", "", 404)
 	call("GET", ah, "/v1/admin/tenants", "", "owner", "", 404)
 	call("GET", ph, "/v1/admin/users", "", account, "", 404)
@@ -162,7 +162,7 @@ func TestOperatingRules(t *testing.T) {
 	call("GET", ah, "/v1/me", "", "", token, 401)
 	call("PUT", ah, userPath, `{"status":"active"}`, "owner", "", 204)
 	call("GET", ah, "/v1/me", "", "", token, 401)
-	token, err = identity.Login(ctx, db, settings.TokenKey, a.ID, "customer", pass)
+	token, err = identity.Login(ctx, db, settings.TokenKey, a.ID, "customer@test.com", pass)
 	must(t, err)
 	call("POST", ah, "/v1/admin/admins", `{"account":"reader","password":"test-owner-password","role":"viewer"}`, "owner", "", 204)
 	has(call("GET", ah, tenantMenu, "", "reader", "", 200), "overview", true)
@@ -257,47 +257,16 @@ func TestOperatingRules(t *testing.T) {
 	}
 	balance := func() string { val, e := billing.UserBalance(ctx, db, a.ID, ua.ID); must(t, e); return val.Available }
 	update(12, 0)
-	in := billing.ManualRefund{RefundNo: "r1-" + tag, ReceiptID: receipt, AmountMinor: 4000, PayerRef: "demo", ProofRef: "p1-" + tag}
-	body := func() string { data, e := json.Marshal(in); must(t, e); return string(data) }
-	refundPath := "/v1/admin/refund-records"
-	call("POST", bh, refundPath, body(), "owner", "", 404)
-	call("POST", ah, refundPath, body(), "owner", "", 200)
-	if balance() != "0" {
-		t.Fatal("refund did not clear available points")
-	}
-	call("GET", ah, "/v1/me", "", "", token, 200)
-	update(9, 0)
-	call("POST", ah, refundPath, body(), "owner", "", 200)
-	if balance() != "9" {
-		t.Fatal("retry cleared new credit")
-	}
-	in.RefundNo = "r2-" + tag
-	call("POST", ah, refundPath, body(), "owner", "", 409)
-	in.AmountMinor = 6001
-	in.ProofRef = "p2-" + tag
-	call("POST", ah, refundPath, body(), "owner", "", 409)
-	in.AmountMinor = 6000
-	in.Ban = true
-	update(9, 3)
-	platformPath := fmt.Sprintf("/v1/admin/tenants/%d/refund-records", a.ID)
-	pending := call("POST", ph, platformPath, body(), account, "", 200)
-	if !strings.Contains(string(pending), "pending") || balance() != "9" {
-		t.Fatal("expected pending closeout")
-	}
-	call("GET", ah, "/v1/me", "", "", token, 401)
-	update(12, 0)
-	call("POST", ph, platformPath, body(), account, "", 200)
+	// No system refund: staff record offline refunds in the finance ledger.
+	call("POST", ah, "/v1/admin/refund-records", `{}`, "owner", "", 404)
+	adjust := fmt.Sprintf(`{"kind":"manual_refund","amount_minor":4000,"points":"100","user_id":%d,"reason":"offline refund","proof_ref":"p1-%s"}`, ua.ID, tag)
+	call("POST", ah, "/v1/admin/finance-adjustments", adjust, "owner", "", 201)
 	if balance() != "12" {
-		t.Fatal("passive retry cleared pending refund")
+		t.Fatal("finance adjustment must not move points by itself")
 	}
-	in.FinishPending = true
-	call("POST", ph, platformPath, body(), account, "", 200)
-	if balance() != "0" {
-		t.Fatal("expected explicit closeout")
-	}
-	var count int
-	must(t, pool.QueryRow("SELECT COUNT(*) FROM point_log WHERE tenant_id=? AND account_id=? AND source_type='manual_refund'", a.ID, ua.ID).Scan(&count))
-	if count != 2 {
-		t.Fatalf("expected 2 clearing entries, got %d", count)
+	var adjustments int
+	must(t, pool.QueryRow("SELECT COUNT(*) FROM finance_adjustment WHERE tenant_id=? AND proof_ref=?", a.ID, "p1-"+tag).Scan(&adjustments))
+	if adjustments != 1 {
+		t.Fatalf("expected 1 finance adjustment, got %d", adjustments)
 	}
 }

@@ -53,13 +53,13 @@ func TestImageSubmissionReservesBothBalancesAndIsIdempotent(t *testing.T) {
 	}
 	channelID := insert("INSERT INTO channel (code,app_code,provider_type,endpoint,secret_ref) VALUES (?,'image','test','local','test')", "submit-"+tag)
 	specID := insert("INSERT INTO channel_spec (channel_id,spec_code,model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity) VALUES (?,'one','test-model','generation',2,'points',3,5,4)", channelID)
-	user, err := identity.Register(ctx, db, site.ID, "buyer", "integration-pass")
+	user, err := identity.Register(ctx, db, site.ID, "buyer@test.com", "integration-pass")
 	must(t, err)
 	_, err = pool.Exec(`INSERT INTO user_membership (tenant_id,user_id,plan_id,source_type,source_no,starts_at)
  SELECT tenant_id,user_id,plan_id,'grant','second-grant',UTC_TIMESTAMP(6)
  FROM user_membership WHERE tenant_id=? AND user_id=?`, site.ID, user.ID)
 	must(t, err)
-	token, err := identity.Login(ctx, db, settings.TokenKey, site.ID, "buyer", "integration-pass")
+	token, err := identity.Login(ctx, db, settings.TokenKey, site.ID, "buyer@test.com", "integration-pass")
 	must(t, err)
 	_, err = pool.Exec("UPDATE tenant SET available_points=20 WHERE id=?", site.ID)
 	must(t, err)
@@ -126,11 +126,11 @@ func TestImageSubmissionReservesBothBalancesAndIsIdempotent(t *testing.T) {
 	}
 	var available, frozen string
 	must(t, pool.QueryRow("SELECT available_points,frozen_points FROM tenant WHERE id=?", site.ID).Scan(&available, &frozen))
-	if available != "17" || frozen != "3" {
+	if available != "8" || frozen != "12" { // supply 3/image x 4
 		t.Fatalf("unexpected tenant balance %s/%s", available, frozen)
 	}
 	must(t, pool.QueryRow("SELECT available_points,frozen_points FROM user WHERE tenant_id=? AND id=?", site.ID, user.ID).Scan(&available, &frozen))
-	if available != "25" || frozen != "5" {
+	if available != "10" || frozen != "20" { // retail 5/image x 4
 		t.Fatalf("unexpected user balance %s/%s", available, frozen)
 	}
 	var tasks, jobs, entries int
@@ -250,7 +250,16 @@ WHERE task_id=(SELECT id FROM ai_task WHERE task_no=?)`, first.TaskNo)
 	must(t, pool.QueryRow(`SELECT COUNT(*) FROM ai_task t
  JOIN ai_task_job j ON j.task_id=t.id JOIN consumption_log c ON c.id=j.consumption_id
  WHERE t.task_no IN (?,?) AND j.status='failed' AND t.status='failed' AND c.billing_status='released'`, first.TaskNo, raceTask).Scan(&released))
-	if released != 2 {
-		t.Fatalf("expected both failed tasks to release their reservations, got %d", released)
+	// The lease-expired first job is unknown (reservation kept for
+	// reconciliation); only the definitely-failed second job releases.
+	if released != 1 {
+		t.Fatalf("expected only the failed task to release its reservation, got %d", released)
+	}
+	var unknown int
+	must(t, pool.QueryRow(`SELECT COUNT(*) FROM ai_task t
+ JOIN ai_task_job j ON j.task_id=t.id
+ WHERE t.task_no=? AND j.status='unknown' AND t.status='unknown'`, first.TaskNo).Scan(&unknown))
+	if unknown != 1 {
+		t.Fatalf("expected lease-expired task to be unknown, got %d", unknown)
 	}
 }

@@ -80,7 +80,7 @@ func TestTenantBoundary(t *testing.T) {
 		t.Fatal("incorrect alias ownership")
 	}
 	request("GET", alias, fmt.Sprintf("/t/%d/v1/site", siteA.ID), "", "", 404)
-	const credentials = `{"account":"same-user","password":"integration-pass"}`
+	const credentials = `{"account":"same-user@test.com","password":"integration-pass"}`
 	var userA identity.User
 	must(t, json.Unmarshal(request("POST", hostA, "/v1/register", credentials, "", 201), &userA))
 	request("POST", hostA, "/v1/register", credentials, "", 409)
@@ -107,7 +107,7 @@ func TestTenantBoundary(t *testing.T) {
 		Available string `json:"available_points"`
 	}
 	must(t, json.Unmarshal(request("GET", hostA, "/v1/points", "", login.Token, 200), &balance))
-	if balance.Available != "-2.0000" {
+	if balance.Available != "-2" {
 		t.Fatalf("unexpected balance %q", balance.Available)
 	}
 	if db.Exec("UPDATE tenant SET available_points=-1 WHERE id=?", siteA.ID).Error == nil {

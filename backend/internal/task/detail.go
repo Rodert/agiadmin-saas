@@ -71,7 +71,7 @@ func DetailByNo(ctx context.Context, db *gorm.DB, tenantID, userID int64, taskNo
 		ID: row.ID, TaskNo: row.TaskNo, AppCode: row.AppCode, Status: row.Status, Progress: row.Progress,
 		EstimatedPoints: row.EstimatedPoints, ActualPoints: row.ActualPoints, CreatedAt: row.CreatedAt,
 		FinishedAt: row.FinishedAt, Prompt: row.Prompt, RequestedCount: row.RequestedCount, SpecID: row.SpecID,
-		Model: row.Model, RetailPoints: row.RetailPoints, BillingStatus: row.BillingStatus, Results: []Result{},
+		Model: row.Model, RetailPoints: multiplyPoints(row.RetailPoints, row.RequestedCount), BillingStatus: row.BillingStatus, Results: []Result{},
 	}
 	if len(row.Params) == 0 {
 		detail.Params = json.RawMessage(`{}`)

@@ -41,7 +41,15 @@ func (s *server) extendedAdmin(mux routeRegistrar, platform bool, protect adminG
 	mux.HandleFunc("POST /v1/admin/payment-merchants", protect("commerce", s.saveMerchant))
 	mux.HandleFunc("POST /v1/admin/redemption-batches", protect("commerce", s.createCodes))
 	mux.HandleFunc("GET /v1/admin/withdrawals", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
-		s.rows(w, r, `SELECT id,withdraw_no,user_id,amount_minor,state,payout_ref,created_at FROM distribution_withdrawal WHERE tenant_id=? ORDER BY id DESC LIMIT 100`, scopeID)
+		tenantID := scopeID
+		if platform {
+			tenantID, _ = strconv.ParseInt(r.URL.Query().Get("tenant_id"), 10, 64)
+		}
+		if tenantID > 0 {
+			s.rows(w, r, `SELECT id,withdraw_no,tenant_id,user_id,amount_minor,state,payout_ref,created_at FROM distribution_withdrawal WHERE tenant_id=? ORDER BY id DESC LIMIT 100`, tenantID)
+			return
+		}
+		s.rows(w, r, `SELECT id,withdraw_no,tenant_id,user_id,amount_minor,state,payout_ref,created_at FROM distribution_withdrawal ORDER BY id DESC LIMIT 100`)
 	}))
 	mux.HandleFunc("POST /v1/admin/withdrawals/{id}/review", protect("commerce", s.reviewWithdrawal))
 	mux.HandleFunc("PUT /v1/admin/storage", protect("commerce", s.saveStorage))
@@ -153,7 +161,12 @@ func (s *server) bindDomain(w http.ResponseWriter, r *http.Request, _ int64, act
 	}
 	challenge := randNo("verify")
 	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(`INSERT INTO tenant_domain (tenant_id,normalized_host,status) VALUES (?,?,'pending') ON DUPLICATE KEY UPDATE tenant_id=VALUES(tenant_id),status='pending',verified_at=NULL`, tenantID, host).Error; err != nil {
+		var existing struct{ TenantID int64 }
+		tx.Raw(`SELECT tenant_id FROM tenant_domain WHERE normalized_host=? FOR UPDATE`, host).Scan(&existing)
+		if existing.TenantID != 0 && existing.TenantID != tenantID {
+			return billing.ErrConflict
+		}
+		if err := tx.Exec(`INSERT INTO tenant_domain (tenant_id,normalized_host,status) VALUES (?,?,'pending') ON DUPLICATE KEY UPDATE status='pending',verified_at=NULL`, tenantID, host).Error; err != nil {
 			return err
 		}
 		return tx.Exec(`INSERT INTO domain_verification (tenant_id,host,applicant_type,applicant_id,challenge,revision,expires_at,status) VALUES (?,?,'platform_admin',?,?,1,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 7 DAY),'pending') ON DUPLICATE KEY UPDATE challenge=VALUES(challenge),expires_at=VALUES(expires_at),status='pending'`, tenantID, host, actor.ID, challenge).Error
@@ -326,6 +339,11 @@ func (s *server) saveMerchant(w http.ResponseWriter, r *http.Request, scopeID in
 		in.DisplayName = in.Channel
 	}
 	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		var existing struct{ OwnerID int64 }
+		tx.Raw(`SELECT m.owner_id FROM payment_merchant_method opt JOIN payment_merchant m ON m.id=opt.merchant_id WHERE opt.payment_key=? FOR UPDATE`, in.PaymentKey).Scan(&existing)
+		if existing.OwnerID != 0 && existing.OwnerID != scopeID {
+			return billing.ErrConflict
+		}
 		if err := tx.Exec(`INSERT INTO payment_merchant (owner_type,owner_id,channel,merchant_no,name,gateway_url,app_id,credential_ref,status) VALUES ('tenant',?,?,?,?,?,?,?,'active')`, scopeID, in.Channel, in.MerchantNo, in.Name, in.GatewayURL, in.AppID, in.CredentialRef).Error; err != nil {
 			return err
 		}

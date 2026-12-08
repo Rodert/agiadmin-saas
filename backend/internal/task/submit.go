@@ -334,6 +334,8 @@ func loadSubmission(ctx context.Context, db *gorm.DB, tenantID, userID, taskID i
 	if result.TaskNo == "" {
 		return Submission{}, gorm.ErrRecordNotFound
 	}
+	// price_snapshot retail is per image; the submission reports the total.
+	result.RetailPoints = multiplyPoints(result.RetailPoints, result.RequestedCount)
 	return result, nil
 }
 

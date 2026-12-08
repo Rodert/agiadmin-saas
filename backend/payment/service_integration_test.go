@@ -31,8 +31,8 @@ func TestExplicitPaymentKeyAndReceiptRecovery(t *testing.T) {
 	}
 	const tenantID = 9821
 	exec(`INSERT INTO payment_merchant (id,owner_type,owner_id,channel,merchant_no,gateway_url,credential_ref)
-VALUES (9821,'platform',0,'epay','1001','https://a.example.test','a-v1'),
-(9822,'platform',0,'epay','1001','https://b.example.test','b-v1'),
+VALUES (9821,'tenant',9821,'epay','1001','https://a.example.test','a-v1'),
+(9822,'tenant',9821,'epay','1001','https://b.example.test','b-v1'),
 (9823,'tenant',9822,'epay','1001','https://c.example.test','a-v1')`)
 	exec(`INSERT INTO payment_merchant_method (payment_key,merchant_id,display_name,upstream_type)
 VALUES ('qa-epay-a-alipay',9821,'A Alipay','alipay'),('qa-epay-b-alipay',9822,'B Alipay','alipay'),

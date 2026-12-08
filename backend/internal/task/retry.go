@@ -34,13 +34,13 @@ func RetryOrDead(ctx context.Context, db *gorm.DB, jobID int64, token, reason st
 			return ErrLeaseLost
 		}
 		if row.Attempts >= row.MaxAttempts {
-			if err := tx.Exec(`UPDATE ai_task_job SET status='dead',dead_at=UTC_TIMESTAMP(6),lease_token=<redacted>,lease_until=NULL,last_error=? WHERE id=?`, reason, jobID).Error; err != nil {
+			if err := tx.Exec(`UPDATE ai_task_job SET status='dead',dead_at=UTC_TIMESTAMP(6),lease_token=NULL,lease_until=NULL,last_error=? WHERE id=?`, reason, jobID).Error; err != nil {
 				return err
 			}
 			return tx.Exec(`UPDATE ai_task SET status='dead' WHERE tenant_id=? AND id=?`, row.TenantID, row.TaskID).Error
 		}
 		delay := time.Duration(1<<min(row.Attempts, 6)) * 5 * time.Second
-		if err := tx.Exec(`UPDATE ai_task_job SET status='pending',lease_token=<redacted>,lease_until=NULL,last_error=?,next_run_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL ? SECOND) WHERE id=?`, reason, int(delay.Seconds()), jobID).Error; err != nil {
+		if err := tx.Exec(`UPDATE ai_task_job SET status='pending',lease_token=NULL,lease_until=NULL,last_error=?,next_run_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL ? SECOND) WHERE id=?`, reason, int(delay.Seconds()), jobID).Error; err != nil {
 			return err
 		}
 		return tx.Exec(`UPDATE ai_task SET status='retry_wait' WHERE tenant_id=? AND id=?`, row.TenantID, row.TaskID).Error
@@ -56,7 +56,7 @@ func MarkUnknown(ctx context.Context, db *gorm.DB, jobID int64, token, reason st
 		if row.TaskID == 0 {
 			return ErrLeaseLost
 		}
-		if err := tx.Exec(`UPDATE ai_task_job SET status='unknown',lease_token=<redacted>,lease_until=NULL,last_error=? WHERE id=?`, reason, jobID).Error; err != nil {
+		if err := tx.Exec(`UPDATE ai_task_job SET status='unknown',lease_token=NULL,lease_until=NULL,last_error=? WHERE id=?`, reason, jobID).Error; err != nil {
 			return err
 		}
 		return tx.Exec(`UPDATE ai_task SET status='unknown' WHERE tenant_id=? AND id=?`, row.TenantID, row.TaskID).Error

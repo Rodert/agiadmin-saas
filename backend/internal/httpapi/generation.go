@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 
 	"agiadmin/backend/internal/task"
 )
@@ -17,7 +18,7 @@ type imageSubmission struct {
 }
 
 func (s *server) submitImage(w http.ResponseWriter, r *http.Request) {
-	user, _, err := s.current(r)
+	user, key, err := s.currentOrAPIKeyScope(r, "image")
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -37,6 +38,13 @@ func (s *server) submitImage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if result.Created {
+		if pts, err := parseRetail(result.RetailPoints); err == nil {
+			s.consumeAPIKeyQuota(r, key, pts)
+		}
+	}
 	w.Header().Set("Location", routePrefix(r)+"/v1/tasks/"+result.TaskNo)
 	reply(w, http.StatusAccepted, result)
 }
+
+func parseRetail(v string) (float64, error) { return strconv.ParseFloat(v, 64) }

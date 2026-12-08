@@ -15,4 +15,4 @@
 - [ ] 真实支付商户（支付宝/微信/易支付）下单、回调与查单。
 - [ ] 真实模型密钥与中转渠道的对话/生图、流式用量。
 - [ ] 真实 OSS 桶、域名 DNS/TXT 与 HTTPS 证书。
-- [ ] Docker Compose 全栈冒烟与浏览器逐页验收结果见最终交付报告。
+- [x] 裸机全栈复测（MySQL 8.0.46/Redis 7.4/API/Worker/Vite）：空库迁移幂等、核心链路冒烟 62/62、集成测试与浏览器逐页通过，见 [browser-check.md](browser-check.md)。Docker daemon 本机不可用，容器化启动待可运行 Docker 的机器复验。

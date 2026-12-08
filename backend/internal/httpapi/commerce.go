@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"os"
 	"strings"
@@ -93,7 +94,7 @@ func (s *server) listModels(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.rows(w, r, `SELECT s.id,s.spec_code,s.model,s.capability,c.vendor,c.provider_type,c.route_kind,s.default_supply,s.default_retail,s.price_json,s.max_quantity FROM channel_spec s JOIN channel c ON c.id=s.channel_id WHERE s.status='active' AND c.status='active' ORDER BY c.vendor,s.model`)
+	s.rows(w, r, `SELECT s.id,s.spec_code,s.model,s.capability,c.vendor,c.provider_type,c.route_kind,s.default_retail,s.price_json,s.max_quantity FROM channel_spec s JOIN channel c ON c.id=s.channel_id WHERE s.status='active' AND c.status='active' ORDER BY c.vendor,s.model`)
 }
 func (s *server) listPackages(w http.ResponseWriter, r *http.Request) {
 	s.rows(w, r, `SELECT id,package_code,price_minor,grant_points,status FROM recharge_package WHERE tenant_id=? AND status='active' ORDER BY price_minor`, site(r).ID)
@@ -317,7 +318,14 @@ func creditUserPoints(tx *gorm.DB, tenantID, userID int64, points, source, sourc
 	}
 	return tx.Exec(`UPDATE user SET available_points=? WHERE tenant_id=? AND id=?`, after, tenantID, userID).Error
 }
-func addDecimal(a, b string) string { return fmt.Sprintf("%.0f", parseDecimal(a)+parseDecimal(b)) }
+func addDecimal(a, b string) string {
+	ra, ok1 := new(big.Rat).SetString(a)
+	rb, ok2 := new(big.Rat).SetString(b)
+	if !ok1 || !ok2 {
+		return fmt.Sprintf("%.0f", parseDecimal(a)+parseDecimal(b))
+	}
+	return ra.Add(ra, rb).FloatString(0)
+}
 func parseDecimal(s string) float64 { var v float64; fmt.Sscanf(s, "%f", &v); return v }
 
 func (s *server) recordCommission(tx *gorm.DB, receipt payment.PaidReceipt, buyerID, amountMinor int64) error {
@@ -457,7 +465,17 @@ func (s *server) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(204)
 }
-func (s *server) currentOrAPIKey(r *http.Request) (identity.User, string, error) {
+
+// apiKeyAuth carries the authenticated API key (zero for session tokens).
+type apiKeyAuth struct {
+	ID          int64
+	QuotaPoints *string
+	UsedPoints  string
+}
+
+// currentOrAPIKeyScope authenticates a session token or an API key. API keys
+// must carry the requested scope (or "*") and stay within their points quota.
+func (s *server) currentOrAPIKeyScope(r *http.Request, scope string) (identity.User, apiKeyAuth, error) {
 	raw := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if strings.HasPrefix(raw, "sk-") || r.Header.Get("X-Api-Key") != "" {
 		if r.Header.Get("X-Api-Key") != "" {
@@ -466,15 +484,45 @@ func (s *server) currentOrAPIKey(r *http.Request) (identity.User, string, error)
 		var row struct {
 			ID, TenantID, UserID int64
 			Account              string
+			Scopes               []byte
+			QuotaPoints          *string
+			UsedPoints           string
 		}
-		err := s.db.WithContext(r.Context()).Table("api_key k").Select("k.id,k.tenant_id,k.user_id,u.account").Joins("JOIN user u ON u.tenant_id=k.tenant_id AND u.id=k.user_id").Where("k.tenant_id=? AND k.key_hash=? AND k.status='active' AND u.status='active' AND (k.expires_at IS NULL OR k.expires_at>UTC_TIMESTAMP(6))", site(r).ID, hashText(raw)).Take(&row).Error
+		err := s.db.WithContext(r.Context()).Table("api_key k").Select("k.id,k.tenant_id,k.user_id,u.account,k.scopes,k.quota_points,k.used_points").Joins("JOIN user u ON u.tenant_id=k.tenant_id AND u.id=k.user_id").Where("k.tenant_id=? AND k.key_hash=? AND k.status='active' AND u.status='active' AND (k.expires_at IS NULL OR k.expires_at>UTC_TIMESTAMP(6))", site(r).ID, hashText(raw)).Take(&row).Error
 		if err != nil {
-			return identity.User{}, "", identity.ErrInvalid
+			return identity.User{}, apiKeyAuth{}, identity.ErrInvalid
+		}
+		var scopes []string
+		_ = json.Unmarshal(row.Scopes, &scopes)
+		allowed := scope == ""
+		for _, sc := range scopes {
+			if sc == scope || sc == "*" {
+				allowed = true
+			}
+		}
+		if !allowed {
+			return identity.User{}, apiKeyAuth{}, identity.ErrInvalid
+		}
+		if row.QuotaPoints != nil && parseDecimal(row.UsedPoints) >= parseDecimal(*row.QuotaPoints) {
+			return identity.User{}, apiKeyAuth{}, billing.ErrInsufficientBalance
 		}
 		_ = s.db.WithContext(r.Context()).Exec(`UPDATE api_key SET last_used_at=UTC_TIMESTAMP(6) WHERE id=?`, row.ID).Error
-		return identity.User{ID: row.UserID, TenantID: row.TenantID, Account: row.Account}, raw, nil
+		return identity.User{ID: row.UserID, TenantID: row.TenantID, Account: row.Account}, apiKeyAuth{ID: row.ID, QuotaPoints: row.QuotaPoints, UsedPoints: row.UsedPoints}, nil
 	}
-	return s.current(r)
+	user, _, err := s.current(r)
+	return user, apiKeyAuth{}, err
+}
+
+func (s *server) currentOrAPIKey(r *http.Request) (identity.User, string, error) {
+	user, _, err := s.currentOrAPIKeyScope(r, "")
+	return user, "", err
+}
+
+// consumeAPIKeyQuota records points spent through an API key.
+func (s *server) consumeAPIKeyQuota(r *http.Request, key apiKeyAuth, points float64) {
+	if key.ID > 0 && points > 0 {
+		_ = s.db.WithContext(r.Context()).Exec(`UPDATE api_key SET used_points=used_points+? WHERE id=?`, points, key.ID).Error
+	}
 }
 
 func (s *server) distributionInfo(w http.ResponseWriter, r *http.Request) {

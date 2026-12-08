@@ -32,7 +32,7 @@ type chatInput struct {
 // chatCompletions serves OpenAI/Grok/DeepSeek-style and Claude-style entry
 // points. A model may only be called through its own vendor protocol.
 func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
-	user, _, err := s.currentOrAPIKey(r)
+	user, key, err := s.currentOrAPIKeyScope(r, "chat")
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -44,6 +44,10 @@ func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vendor := vendorForPath(r.URL.Path, in.Model)
+	if !protocolAllows(r.URL.Path, vendor) {
+		reply(w, 404, map[string]string{"error": "model_not_found_for_protocol"})
+		return
+	}
 	var spec struct {
 		ID, ChannelID                                                        int64
 		Vendor, Endpoint, SecretRef, PriceJSON, DefaultSupply, DefaultRetail string
@@ -72,7 +76,13 @@ func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		reply(w, 200, map[string]any{"id": randNo("chat"), "object": "chat.completion", "model": in.Model, "choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": text}, "finish_reason": "stop"}}, "usage": usage, "points_charged": retail})
+		s.consumeAPIKeyQuota(r, key, retail)
+		convID := s.recordConversation(r, user.TenantID, user.ID, in, text, usage)
+		if in.Stream {
+			writeChatStream(w, in.Model, text)
+			return
+		}
+		reply(w, 200, map[string]any{"id": randNo("chat"), "object": "chat.completion", "model": in.Model, "conversation_id": convID, "choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": text}, "finish_reason": "stop"}}, "usage": usage, "points_charged": retail})
 		return
 	}
 	secret := os.Getenv(spec.SecretRef)
@@ -105,28 +115,64 @@ func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	convID := in.ConversationID
-	if convID == 0 {
-		title := fmt.Sprint(in.Messages[len(in.Messages)-1].Content)
-		if len(title) > 80 {
-			title = title[:80]
-		}
-		_ = s.db.WithContext(r.Context()).Exec(`INSERT INTO chat_conversation (tenant_id,user_id,title,model) VALUES (?,?,?,?)`, user.TenantID, user.ID, title, in.Model).Error
-		s.db.WithContext(r.Context()).Raw(`SELECT LAST_INSERT_ID()`).Scan(&convID)
-	}
-	usageJSON, _ := json.Marshal(usage)
-	_ = s.db.WithContext(r.Context()).Exec(`INSERT INTO chat_message (tenant_id,user_id,conversation_id,role,content,usage_json) VALUES (?,?,?,'user',?,NULL),(?,?,?,'assistant',?,?)`,
-		user.TenantID, user.ID, convID, fmt.Sprint(in.Messages[len(in.Messages)-1].Content), user.TenantID, user.ID, convID, text, usageJSON).Error
+	s.consumeAPIKeyQuota(r, key, retail)
+	convID := s.recordConversation(r, user.TenantID, user.ID, in, text, usage)
 	if in.Stream {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		chunk, _ := json.Marshal(map[string]any{"id": randNo("chat"), "object": "chat.completion.chunk", "model": in.Model, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": text}, "finish_reason": "stop"}}})
-		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+		writeChatStream(w, in.Model, text)
 		return
 	}
 	reply(w, 200, map[string]any{"id": randNo("chat"), "object": "chat.completion", "model": in.Model, "conversation_id": convID,
 		"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": text}, "finish_reason": "stop"}},
 		"usage":   usage, "points_charged": retail})
+}
+
+// protocolAllows keeps each vendor on its own protocol entry point:
+// Claude via /v1/messages, OpenAI via /v1/responses or /v1/chat/completions,
+// Grok/DeepSeek (OpenAI-compatible) via /v1/chat/completions only.
+func protocolAllows(path, vendor string) bool {
+	switch {
+	case strings.HasSuffix(path, "/messages"):
+		return vendor == "claude"
+	case strings.HasSuffix(path, "/responses"):
+		return vendor == "openai"
+	default:
+		return vendor != "claude"
+	}
+}
+
+func writeChatStream(w http.ResponseWriter, model, text string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	chunk, _ := json.Marshal(map[string]any{"id": randNo("chat"), "object": "chat.completion.chunk", "model": model, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": text}, "finish_reason": "stop"}}})
+	fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+}
+
+// recordConversation persists the exchange, creating a conversation when the
+// caller did not supply one it owns.
+func (s *server) recordConversation(r *http.Request, tenantID, userID int64, in chatInput, text string, usage map[string]any) int64 {
+	convID := in.ConversationID
+	if convID != 0 {
+		var owned int64
+		s.db.WithContext(r.Context()).Raw(`SELECT id FROM chat_conversation WHERE tenant_id=? AND user_id=? AND id=?`, tenantID, userID, convID).Scan(&owned)
+		if owned == 0 {
+			convID = 0
+		}
+	}
+	if convID == 0 {
+		title := fmt.Sprint(in.Messages[len(in.Messages)-1].Content)
+		if len([]rune(title)) > 80 {
+			title = string([]rune(title)[:80])
+		}
+		if err := s.db.WithContext(r.Context()).Exec(`INSERT INTO chat_conversation (tenant_id,user_id,title,model) VALUES (?,?,?,?)`, tenantID, userID, title, in.Model).Error; err != nil {
+			return 0
+		}
+		s.db.WithContext(r.Context()).Raw(`SELECT LAST_INSERT_ID()`).Scan(&convID)
+	}
+	usageJSON, _ := json.Marshal(usage)
+	_ = s.db.WithContext(r.Context()).Exec(`INSERT INTO chat_message (tenant_id,user_id,conversation_id,role,content,usage_json) VALUES (?,?,?,'user',?,NULL),(?,?,?,'assistant',?,?)`,
+		tenantID, userID, convID, fmt.Sprint(in.Messages[len(in.Messages)-1].Content), tenantID, userID, convID, text, usageJSON).Error
+	_ = s.db.WithContext(r.Context()).Exec(`UPDATE chat_conversation SET updated_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND user_id=? AND id=?`, tenantID, userID, convID).Error
+	return convID
 }
 
 func vendorForPath(path, model string) string {

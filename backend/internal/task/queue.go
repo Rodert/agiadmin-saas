@@ -52,7 +52,7 @@ ORDER BY id LIMIT 50 FOR UPDATE SKIP LOCKED`).Scan(&expired).Error; err != nil {
 		for _, row := range expired {
 			// Lease expiry after possible upstream acceptance is unknown, not a
 			// definite failure: keep points reserved for reconciliation.
-			if err := tx.Exec(`UPDATE ai_task_job SET status='unknown',lease_token=<redacted>,lease_until=NULL,last_error='lease expired; upstream result unknown' WHERE id=?`, row.ID).Error; err != nil {
+			if err := tx.Exec(`UPDATE ai_task_job SET status='unknown',lease_token=NULL,lease_until=NULL,last_error='lease expired; upstream result unknown' WHERE id=?`, row.ID).Error; err != nil {
 				return err
 			}
 			if err := tx.Exec(`UPDATE ai_task SET status='unknown' WHERE tenant_id=? AND id=? AND status IN ('queued','running','retry_wait')`, row.TenantID, row.TaskID).Error; err != nil {
