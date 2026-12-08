@@ -1,0 +1,25 @@
+# 生产部署
+
+## 组件
+- MySQL 8、Redis 7、Go API、Go Worker、Vue 静态前端、HTTPS 反向代理。
+- 租户域名与平台域名都指向反向代理；代理必须保留原始 `Host`，并转发 `/v1/*`、`/t/{id}/v1/*` 到 API。
+- 前端构建产物部署到静态目录，`/platform`、`/tenant`、`/app` 及子路径回退到 `index.html`。
+
+## 必填环境变量
+见根目录 `.env.example`。真实密钥只放部署环境或密钥管理系统，不入仓：
+- 模型渠道 `secret_ref` 指向的环境变量名，例如 `OPENAI_API_KEY`。
+- 支付商户 `credential_ref` 指向的环境变量名，值为 JSON：`{"secret":"...","private_key":"...","provider_public_key":"..."}`；微信需在 JSON 中提供 APIv3 密钥与商户私钥等字段（见微信适配器说明）。
+- `PAYMENT_NOTIFY_URL` 必须是公网 HTTPS 回调地址。
+
+## 上线顺序
+1. 备份数据库；在独立空库执行 `agiadmin migrate` 验证迁移可重建。
+2. 部署 API 与 Worker，检查 `/health/ready`。
+3. 部署前端与 HTTPS 证书，确认平台域名、租户子域名、独立域名 Host 透传。
+4. 平台管理员手动开租户、登记年费、绑定并验证域名、配置模型渠道与价格。
+5. 租户管理员配置自有支付商户、充值套餐、会员、分销与存储保留策略。
+6. 租户对公采购供货积分，平台管理员手动上分并填写凭证。
+
+## 运维
+- 每日备份 MySQL 与 OSS；定期恢复演练。
+- 监控 API/Worker 健康、任务 dead/unknown、支付回调失败、供货积分低水位、OSS 用量。
+- 日志不得记录密码、API Key、支付密钥或完整提示词。

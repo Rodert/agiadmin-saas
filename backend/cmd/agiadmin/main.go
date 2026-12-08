@@ -123,7 +123,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	}
 	if cmd == "worker" {
 		logger.Info("worker_started")
-		runner := worker.Runner{DB: db, Providers: provider.NewRegistry(provider.NewDemoProvider()), Log: logger}
+		runner := worker.Runner{DB: db, Providers: provider.NewRegistry(provider.NewDemoProvider(), provider.NewModelGateAdapter("openai"), provider.NewModelGateAdapter("grok"), provider.NewModelGateAdapter("claude"), provider.NewModelGateAdapter("deepseek")), Log: logger}
 		return runner.Run(ctx)
 	}
 	return serve(ctx, db, logger)

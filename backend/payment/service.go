@@ -151,7 +151,7 @@ func (s *Service) methods(db *gorm.DB, tenantID int64) *gorm.DB {
 	return db.Table("payment_merchant_method AS opt").
 		Joins("JOIN payment_merchant AS m ON m.id = opt.merchant_id").
 		Where("opt.status = ? AND m.status = ?", "active", "active").
-		Where("((m.owner_type = 'platform' AND m.owner_id = 0) OR (m.owner_type = 'tenant' AND m.owner_id = ?))", tenantID)
+		Where("(m.owner_type = 'tenant' AND m.owner_id = ?)", tenantID)
 }
 
 func (s *Service) ListMethods(ctx context.Context, tenantID int64, currency string) ([]Method, error) {

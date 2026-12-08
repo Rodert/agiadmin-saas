@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -26,8 +27,8 @@ type User struct {
 }
 
 func Register(ctx context.Context, db *gorm.DB, tenantID int64, account, password string) (User, error) {
-	account = strings.TrimSpace(account)
-	if account == "" || len(account) > 100 || len(password) < 8 || len(password) > 72 {
+	account = strings.ToLower(strings.TrimSpace(account))
+	if !(regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`).MatchString(account) || regexp.MustCompile(`^\+?[0-9]{7,15}$`).MatchString(account)) || len(account) > 100 || len(password) < 8 || len(password) > 72 {
 		return User{}, ErrInput
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)

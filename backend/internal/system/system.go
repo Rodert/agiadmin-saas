@@ -307,9 +307,7 @@ JOIN sys_menu nm ON nm.scope_type='tenant' AND nm.scope_id=? AND nm.menu_key=old
 WHERE old_r.scope_type='tenant' AND old_r.scope_id=0`, tenantID, tenantID).Error; err != nil {
 		return err
 	}
-	return db.WithContext(ctx).Exec(`
-INSERT IGNORE INTO sys_job (scope_type,scope_id,job_key,name,cron_expr,handler,status,last_status,last_error,config_json)
-SELECT 'tenant',?,job_key,name,cron_expr,handler,status,last_status,last_error,config_json FROM sys_job WHERE scope_type='tenant' AND scope_id=0`, tenantID).Error
+	return nil
 }
 
 func ListDepartments(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[Department], error) {

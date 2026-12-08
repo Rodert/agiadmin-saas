@@ -1,0 +1,492 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"agiadmin/backend/internal/billing"
+	"agiadmin/backend/internal/task"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+func (s *server) extendedAdmin(mux routeRegistrar, platform bool, protect adminGuard) {
+	if platform {
+		mux.HandleFunc("POST /v1/admin/tenants/{tenant}/supply-purchases", protect("commerce", s.supplyPurchase))
+		mux.HandleFunc("POST /v1/admin/tenants/{tenant}/annual-fees", protect("commerce", s.annualFee))
+		mux.HandleFunc("POST /v1/admin/tenants/{tenant}/domains", protect("commerce", s.bindDomain))
+		mux.HandleFunc("POST /v1/admin/domains/{id}/verify", protect("commerce", s.verifyDomain))
+		mux.HandleFunc("GET /v1/admin/content/{type}/{id}", protect("commerce", s.reviewContent))
+		mux.HandleFunc("POST /v1/admin/jobs/{id}/replay", protect("commerce", s.replayJob))
+		mux.HandleFunc("GET /v1/admin/finance", protect("commerce", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+			s.rows(w, r, `SELECT * FROM finance_adjustment ORDER BY id DESC LIMIT 100`)
+		}))
+	}
+	mux.HandleFunc("GET /v1/admin/commerce", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+		tenantID := scopeID
+		if platform {
+			tenantID, _ = strconv.ParseInt(r.URL.Query().Get("tenant_id"), 10, 64)
+		}
+		var out map[string]any
+		s.db.WithContext(r.Context()).Raw(`SELECT (SELECT COUNT(*) FROM recharge_order WHERE tenant_id=?) AS recharge_orders,(SELECT COUNT(*) FROM distribution_withdrawal WHERE tenant_id=? AND state='pending') AS pending_withdrawals,(SELECT COALESCE(available_points,0) FROM tenant WHERE id=?) AS supply_points`, tenantID, tenantID, tenantID).Scan(&out)
+		reply(w, 200, out)
+	}))
+	mux.HandleFunc("POST /v1/admin/recharge-packages", protect("commerce", s.savePackage))
+	mux.HandleFunc("POST /v1/admin/membership-plans", protect("commerce", s.savePlan))
+	mux.HandleFunc("POST /v1/admin/payment-merchants", protect("commerce", s.saveMerchant))
+	mux.HandleFunc("POST /v1/admin/redemption-batches", protect("commerce", s.createCodes))
+	mux.HandleFunc("GET /v1/admin/withdrawals", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+		s.rows(w, r, `SELECT id,withdraw_no,user_id,amount_minor,state,payout_ref,created_at FROM distribution_withdrawal WHERE tenant_id=? ORDER BY id DESC LIMIT 100`, scopeID)
+	}))
+	mux.HandleFunc("POST /v1/admin/withdrawals/{id}/review", protect("commerce", s.reviewWithdrawal))
+	mux.HandleFunc("PUT /v1/admin/storage", protect("commerce", s.saveStorage))
+	mux.HandleFunc("PUT /v1/admin/distribution-config", protect("commerce", s.saveDistribution))
+	mux.HandleFunc("POST /v1/admin/finance-adjustments", protect("commerce", s.financeAdjustment))
+	mux.HandleFunc("GET /v1/admin/tasks-meta", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+		// Tenant admins see metadata only, never prompt/chat content.
+		s.rows(w, r, `SELECT id,task_no,user_id,app_code,operation,status,estimated_points,actual_points,created_at,finished_at FROM ai_task WHERE tenant_id=? ORDER BY id DESC LIMIT 100`, scopeID)
+	}))
+	mux.HandleFunc("GET /v1/admin/troubleshoot/{taskNo}", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+		// Reserved troubleshooting interface: metadata + events, no real content.
+		s.rows(w, r, `SELECT t.task_no,t.status,e.event_type,e.detail,e.created_at FROM ai_task t LEFT JOIN task_event e ON e.tenant_id=t.tenant_id AND e.task_id=t.id WHERE t.tenant_id=? AND t.task_no=? ORDER BY e.id`, scopeID, r.PathValue("taskNo"))
+	}))
+}
+
+func tenantParam(r *http.Request) int64 {
+	id, _ := strconv.ParseInt(r.PathValue("tenant"), 10, 64)
+	return id
+}
+
+func (s *server) supplyPurchase(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
+	tenantID := tenantParam(r)
+	var in struct {
+		AmountMinor int64  `json:"amount_minor"`
+		Currency    string `json:"currency"`
+		Points      string `json:"points"`
+		ProofRef    string `json:"proof_ref"`
+	}
+	if !s.decode(w, r, &in) {
+		return
+	}
+	if in.Currency == "" {
+		in.Currency = "CNY"
+	}
+	if tenantID <= 0 || in.AmountMinor <= 0 || in.Points == "" || in.ProofRef == "" {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	purchaseNo := randNo("supply")
+	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`INSERT INTO supply_purchase (tenant_id,purchase_no,amount_minor,currency,points,proof_ref,operator_id) VALUES (?,?,?,?,?,?,?)`, tenantID, purchaseNo, in.AmountMinor, in.Currency, in.Points, in.ProofRef, actor.ID).Error; err != nil {
+			return err
+		}
+		var t struct{ Available, Frozen string }
+		if err := tx.Table("tenant").Clauses(clause.Locking{Strength: "UPDATE"}).Select("available_points AS available,frozen_points AS frozen").Where("id=?", tenantID).Take(&t).Error; err != nil {
+			return err
+		}
+		after := addDecimal(t.Available, in.Points)
+		if err := tx.Exec(`INSERT INTO point_log (tenant_id,account_type,account_id,source_type,source_no,entry_type,available_before,available_delta,available_after,frozen_before,frozen_delta,frozen_after,actor_type,actor_id,reason) VALUES (?,'tenant',?,'supply_purchase',?,'credit',?,?,?,?,0,?,'platform_admin',?,'对公采购供货积分')`,
+			tenantID, tenantID, purchaseNo, t.Available, in.Points, after, t.Frozen, t.Frozen, actor.ID).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`UPDATE tenant SET available_points=? WHERE id=?`, after, tenantID).Error
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, 201, map[string]any{"purchase_no": purchaseNo, "points": in.Points})
+}
+func (s *server) annualFee(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
+	tenantID := tenantParam(r)
+	var in struct {
+		AmountMinor int64  `json:"amount_minor"`
+		Currency    string `json:"currency"`
+		Years       int    `json:"years"`
+		ProofRef    string `json:"proof_ref"`
+		Suspend     bool   `json:"suspend"`
+	}
+	if !s.decode(w, r, &in) {
+		return
+	}
+	if in.Currency == "" {
+		in.Currency = "CNY"
+	}
+	if in.Years <= 0 {
+		in.Years = 1
+	}
+	now := time.Now().UTC()
+	expires := now.AddDate(in.Years, 0, 0)
+	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`INSERT INTO tenant_annual_fee (tenant_id,amount_minor,currency,starts_at,expires_at,proof_ref,operator_id) VALUES (?,?,?,?,?,?,?)`, tenantID, in.AmountMinor, in.Currency, now, expires, in.ProofRef, actor.ID).Error; err != nil {
+			return err
+		}
+		status := "active"
+		if in.Suspend {
+			status = "suspended"
+		}
+		return tx.Exec(`UPDATE tenant SET contract_expires_at=?,status=? WHERE id=?`, expires, status, tenantID).Error
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, 201, map[string]any{"expires_at": expires})
+}
+func (s *server) bindDomain(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
+	tenantID := tenantParam(r)
+	var in struct {
+		Host string `json:"host"`
+	}
+	if !s.decode(w, r, &in) {
+		return
+	}
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(in.Host), "."))
+	if host == "" || strings.Contains(host, "/") {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	challenge := randNo("verify")
+	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`INSERT INTO tenant_domain (tenant_id,normalized_host,status) VALUES (?,?,'pending') ON DUPLICATE KEY UPDATE tenant_id=VALUES(tenant_id),status='pending',verified_at=NULL`, tenantID, host).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`INSERT INTO domain_verification (tenant_id,host,applicant_type,applicant_id,challenge,revision,expires_at,status) VALUES (?,?,'platform_admin',?,?,1,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 7 DAY),'pending') ON DUPLICATE KEY UPDATE challenge=VALUES(challenge),expires_at=VALUES(expires_at),status='pending'`, tenantID, host, actor.ID, challenge).Error
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, 201, map[string]any{"host": host, "txt_record": "_agiadmin-verify." + host, "txt_value": challenge, "status": "pending"})
+}
+func (s *server) verifyDomain(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var row struct {
+		TenantID        int64
+		Host, Challenge string
+	}
+	if err := s.db.WithContext(r.Context()).Raw(`SELECT d.tenant_id,d.normalized_host AS host,v.challenge FROM tenant_domain d JOIN domain_verification v ON v.tenant_id=d.tenant_id AND v.host=d.normalized_host WHERE d.id=? ORDER BY v.id DESC LIMIT 1`, id).Scan(&row).Error; err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	txts, err := net.LookupTXT("_agiadmin-verify." + row.Host)
+	verified := false
+	if err == nil {
+		for _, t := range txts {
+			if t == row.Challenge {
+				verified = true
+			}
+		}
+	}
+	// Platform admin may confirm after manual DNS/HTTPS check in local/dev.
+	var in struct {
+		ManualConfirm bool `json:"manual_confirm"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	if in.ManualConfirm {
+		verified = true
+	}
+	if !verified {
+		reply(w, 409, map[string]string{"error": "domain_verification_failed"})
+		return
+	}
+	err = s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`UPDATE tenant_domain SET status='active',verified_at=UTC_TIMESTAMP(6) WHERE id=?`, id).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`UPDATE domain_verification SET status='verified' WHERE tenant_id=? AND host=?`, row.TenantID, row.Host).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`UPDATE tenant SET primary_domain_id=?,access_mode='alias' WHERE id=?`, id, row.TenantID).Error
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, 200, map[string]string{"status": "active"})
+}
+func (s *server) reviewContent(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
+	typ := r.PathValue("type")
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	reason := r.URL.Query().Get("reason")
+	var tenantID int64
+	var content string
+	var err error
+	switch typ {
+	case "chat":
+		err = s.db.WithContext(r.Context()).Raw(`SELECT tenant_id,content FROM chat_message WHERE id=?`, id).Row().Scan(&tenantID, &content)
+	case "image":
+		err = s.db.WithContext(r.Context()).Raw(`SELECT tenant_id,prompt FROM image_task WHERE id=?`, id).Row().Scan(&tenantID, &content)
+	default:
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	_ = s.db.WithContext(r.Context()).Exec(`INSERT INTO content_access_log (tenant_id,admin_id,resource_type,resource_id,reason) VALUES (?,?,?,?,?)`, tenantID, actor.ID, typ, id, reason).Error
+	reply(w, 200, map[string]any{"tenant_id": tenantID, "type": typ, "id": id, "content": content})
+}
+func (s *server) replayJob(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err := task.ReplayDead(r.Context(), s.db, id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, 200, map[string]string{"status": "pending"})
+}
+func (s *server) savePackage(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+	var in struct {
+		Code        string `json:"package_code"`
+		PriceMinor  int64  `json:"price_minor"`
+		GrantPoints string `json:"grant_points"`
+	}
+	if !s.decode(w, r, &in) {
+		return
+	}
+	if scopeID == 0 || in.Code == "" || in.PriceMinor <= 0 || in.GrantPoints == "" {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	err := s.db.WithContext(r.Context()).Exec(`INSERT INTO recharge_package (tenant_id,package_code,price_minor,grant_points,status) VALUES (?,?,?,?,'active') ON DUPLICATE KEY UPDATE price_minor=VALUES(price_minor),grant_points=VALUES(grant_points),status='active'`, scopeID, in.Code, in.PriceMinor, in.GrantPoints).Error
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+func (s *server) savePlan(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+	var in struct {
+		Code         string   `json:"plan_code"`
+		Name         string   `json:"name"`
+		PriceMinor   int64    `json:"sale_price_minor"`
+		DurationDays *int     `json:"duration_days"`
+		Apps         []string `json:"apps"`
+	}
+	if !s.decode(w, r, &in) {
+		return
+	}
+	if scopeID == 0 || in.Code == "" || in.Name == "" {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`INSERT INTO membership_plan (tenant_id,plan_code,name,sale_price_minor,duration_days,status) VALUES (?,?,?,?,?,'active') ON DUPLICATE KEY UPDATE name=VALUES(name),sale_price_minor=VALUES(sale_price_minor),duration_days=VALUES(duration_days),status='active'`, scopeID, in.Code, in.Name, in.PriceMinor, in.DurationDays).Error; err != nil {
+			return err
+		}
+		var planID int64
+		tx.Raw(`SELECT id FROM membership_plan WHERE tenant_id=? AND plan_code=?`, scopeID, in.Code).Scan(&planID)
+		for _, appCode := range in.Apps {
+			if err := tx.Exec(`INSERT INTO membership_plan_app (tenant_id,plan_id,app_code,entitlement) VALUES (?,?,?,JSON_OBJECT()) ON DUPLICATE KEY UPDATE entitlement=VALUES(entitlement)`, scopeID, planID, appCode).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+func (s *server) saveMerchant(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+	var in struct {
+		Channel       string `json:"channel"`
+		MerchantNo    string `json:"merchant_no"`
+		Name          string `json:"name"`
+		GatewayURL    string `json:"gateway_url"`
+		AppID         string `json:"app_id"`
+		CredentialRef string `json:"credential_ref"`
+		PaymentKey    string `json:"payment_key"`
+		DisplayName   string `json:"display_name"`
+		Currency      string `json:"currency"`
+		AmountScale   int    `json:"amount_scale"`
+		UpstreamType  string `json:"upstream_type"`
+	}
+	if !s.decode(w, r, &in) {
+		return
+	}
+	if scopeID == 0 || in.Channel == "" || in.MerchantNo == "" || in.CredentialRef == "" || in.PaymentKey == "" {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	if in.Currency == "" {
+		in.Currency = "CNY"
+	}
+	if in.AmountScale == 0 {
+		in.AmountScale = 2
+	}
+	if in.DisplayName == "" {
+		in.DisplayName = in.Channel
+	}
+	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`INSERT INTO payment_merchant (owner_type,owner_id,channel,merchant_no,name,gateway_url,app_id,credential_ref,status) VALUES ('tenant',?,?,?,?,?,?,?,'active')`, scopeID, in.Channel, in.MerchantNo, in.Name, in.GatewayURL, in.AppID, in.CredentialRef).Error; err != nil {
+			return err
+		}
+		var merchantID int64
+		tx.Raw(`SELECT LAST_INSERT_ID()`).Scan(&merchantID)
+		return tx.Exec(`INSERT INTO payment_merchant_method (merchant_id,payment_key,display_name,currency,amount_scale,upstream_type,status) VALUES (?,?,?,?,?,?,'active') ON DUPLICATE KEY UPDATE merchant_id=VALUES(merchant_id),display_name=VALUES(display_name),currency=VALUES(currency),amount_scale=VALUES(amount_scale),upstream_type=VALUES(upstream_type),status='active'`, merchantID, in.PaymentKey, in.DisplayName, in.Currency, in.AmountScale, in.UpstreamType).Error
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+func (s *server) createCodes(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
+	var in struct {
+		TenantID int64  `json:"tenant_id"`
+		Name     string `json:"name"`
+		Points   string `json:"points"`
+		Count    int    `json:"count"`
+	}
+	if !s.decode(w, r, &in) {
+		return
+	}
+	tenantID := scopeID
+	issuer := "tenant"
+	if scopeID == 0 {
+		tenantID = in.TenantID
+		issuer = "platform"
+	}
+	if tenantID <= 0 || in.Points == "" || in.Count <= 0 || in.Count > 1000 {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	codes := []string{}
+	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`INSERT INTO redemption_batch (tenant_id,issuer_type,issuer_id,name,points,total_count) VALUES (?,?,?,?,?,?)`, tenantID, issuer, actor.ID, in.Name, in.Points, in.Count).Error; err != nil {
+			return err
+		}
+		var batchID int64
+		tx.Raw(`SELECT LAST_INSERT_ID()`).Scan(&batchID)
+		for i := 0; i < in.Count; i++ {
+			code := strings.ToUpper(randNo("code")[5:21])
+			codes = append(codes, code)
+			if err := tx.Exec(`INSERT INTO redemption_code (tenant_id,batch_id,code_hash,code_hint) VALUES (?,?,?,?)`, tenantID, batchID, hashText(code), code[:4]+"...").Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, 201, map[string]any{"codes": codes, "issuer_type": issuer, "tenant_id": tenantID})
+}
+func (s *server) reviewWithdrawal(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var in struct {
+		Approve   bool   `json:"approve"`
+		PayoutRef string `json:"payout_ref"`
+	}
+	if !s.decode(w, r, &in) {
+		return
+	}
+	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		var row struct {
+			UserID, AmountMinor int64
+			State               string
+		}
+		if err := tx.Table("distribution_withdrawal").Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id=? AND id=?", scopeID, id).Take(&row).Error; err != nil {
+			return err
+		}
+		if row.State != "pending" {
+			return billing.ErrConflict
+		}
+		if in.Approve {
+			if err := tx.Exec(`UPDATE distribution_withdrawal SET state='paid',reviewer_id=?,payout_ref=?,paid_at=UTC_TIMESTAMP(6) WHERE id=?`, actor.ID, in.PayoutRef, id).Error; err != nil {
+				return err
+			}
+			return tx.Exec(`UPDATE distribution_account SET frozen=frozen-?,withdrawn=withdrawn+? WHERE tenant_id=? AND user_id=?`, row.AmountMinor, row.AmountMinor, scopeID, row.UserID).Error
+		}
+		if err := tx.Exec(`UPDATE distribution_withdrawal SET state='rejected',reviewer_id=? WHERE id=?`, actor.ID, id).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`UPDATE distribution_account SET frozen=frozen-?,available=available+? WHERE tenant_id=? AND user_id=?`, row.AmountMinor, row.AmountMinor, scopeID, row.UserID).Error
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+func (s *server) saveStorage(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+	var in struct {
+		QuotaBytes    int64 `json:"quota_bytes"`
+		RetentionDays int   `json:"retention_days"`
+	}
+	if !s.decode(w, r, &in) {
+		return
+	}
+	if scopeID == 0 || in.QuotaBytes < 0 || !(in.RetentionDays == 7 || in.RetentionDays == 30 || in.RetentionDays == 90 || in.RetentionDays == 365) {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	err := s.db.WithContext(r.Context()).Exec(`INSERT INTO tenant_storage_config (tenant_id,quota_bytes,retention_days) VALUES (?,?,?) ON DUPLICATE KEY UPDATE quota_bytes=VALUES(quota_bytes),retention_days=VALUES(retention_days)`, scopeID, in.QuotaBytes, in.RetentionDays).Error
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+func (s *server) saveDistribution(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+	var in struct {
+		Enabled          bool  `json:"enabled"`
+		Level1Bps        int   `json:"level1_bps"`
+		Level2Bps        int   `json:"level2_bps"`
+		SettleDays       int   `json:"settle_days"`
+		MinWithdrawMinor int64 `json:"min_withdraw_minor"`
+	}
+	if !s.decode(w, r, &in) {
+		return
+	}
+	if scopeID == 0 || in.Level1Bps < 0 || in.Level2Bps < 0 || in.Level1Bps+in.Level2Bps > 10000 {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	err := s.db.WithContext(r.Context()).Exec(`INSERT INTO distribution_config (tenant_id,enabled,max_level,level1_bps,level2_bps,settle_days,min_withdraw_minor) VALUES (?,?,2,?,?,?,?) ON DUPLICATE KEY UPDATE enabled=VALUES(enabled),level1_bps=VALUES(level1_bps),level2_bps=VALUES(level2_bps),settle_days=VALUES(settle_days),min_withdraw_minor=VALUES(min_withdraw_minor)`, scopeID, in.Enabled, in.Level1Bps, in.Level2Bps, in.SettleDays, in.MinWithdrawMinor).Error
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+func (s *server) financeAdjustment(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
+	var in struct {
+		TenantID    int64  `json:"tenant_id"`
+		Kind        string `json:"kind"`
+		AmountMinor int64  `json:"amount_minor"`
+		Points      string `json:"points"`
+		UserID      *int64 `json:"user_id"`
+		Reason      string `json:"reason"`
+		ProofRef    string `json:"proof_ref"`
+	}
+	if !s.decode(w, r, &in) {
+		return
+	}
+	tenantID := scopeID
+	operatorType := "tenant_admin"
+	if scopeID == 0 {
+		tenantID = in.TenantID
+		operatorType = "platform_admin"
+	}
+	if tenantID <= 0 || in.Kind == "" || in.Reason == "" {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	no := randNo("adjust")
+	err := s.db.WithContext(r.Context()).Exec(`INSERT INTO finance_adjustment (tenant_id,adjustment_no,kind,amount_minor,points,user_id,reason,proof_ref,operator_type,operator_id) VALUES (?,?,?,?,?,?,?,?,?,?)`, tenantID, no, in.Kind, in.AmountMinor, in.Points, in.UserID, in.Reason, in.ProofRef, operatorType, actor.ID).Error
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, 201, map[string]string{"adjustment_no": no, "note": fmt.Sprint("recorded")})
+}

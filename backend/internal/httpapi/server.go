@@ -54,6 +54,7 @@ func (s *server) tenantRoutes(routes routeRegistrar) {
 	routes.HandleFunc("POST /v1/logout", s.logout)
 	routes.HandleFunc("GET /v1/image-prices", s.imagePrices)
 	routes.HandleFunc("POST /v1/image-tasks", s.submitImage)
+	s.commerceRoutes(routes)
 	s.operations(routes, false)
 }
 

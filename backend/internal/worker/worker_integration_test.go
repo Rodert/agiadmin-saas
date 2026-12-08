@@ -119,13 +119,13 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 	if err := db.Table("tenant").Select("available_points AS available,frozen_points AS frozen").Where("id=?", site.ID).Row().Scan(&available, &frozen); err != nil {
 		t.Fatal(err)
 	}
-	if available != "7.0000" || frozen != "0.0000" {
+	if available != "7" || frozen != "0" {
 		t.Fatalf("unexpected tenant balance after settlement: %s/%s", available, frozen)
 	}
 	if err := db.Table("user").Select("available_points AS available,frozen_points AS frozen").Where("tenant_id=? AND id=?", site.ID, user.ID).Row().Scan(&available, &frozen); err != nil {
 		t.Fatal(err)
 	}
-	if available != "5.0000" || frozen != "0.0000" {
+	if available != "5" || frozen != "0" {
 		t.Fatalf("unexpected user balance after settlement: %s/%s", available, frozen)
 	}
 	if len(oldProvider.requests) != 1 || oldProvider.requests[0].Model != "demo-model" || oldProvider.requests[0].Endpoint != "demo://local" || oldProvider.requests[0].SecretRef != "" {
@@ -146,7 +146,7 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 		t.Fatalf("new job used unexpected configuration: %+v", nextProvider.requests)
 	}
 	nextDetail, err := task.DetailByNo(ctx, db, site.ID, user.ID, next.TaskNo)
-	if err != nil || nextDetail.ActualPoints != "4.0000" || detail.ActualPoints != "5.0000" {
+	if err != nil || nextDetail.ActualPoints != "4" || detail.ActualPoints != "5" {
 		t.Fatalf("old/new prices: %v/%v err=%v", detail.ActualPoints, nextDetail.ActualPoints, err)
 	}
 }

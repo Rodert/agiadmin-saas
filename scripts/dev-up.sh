@@ -48,6 +48,18 @@ ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id);
 INSERT INTO channel_spec (channel_id,spec_code,model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity)
 VALUES (LAST_INSERT_ID(),'standard','演示生图模型','call',1,'points',3,5,1)
 ON DUPLICATE KEY UPDATE id=id;
+INSERT INTO channel (code,app_code,provider_type,endpoint,secret_ref,vendor,route_kind)
+VALUES ('dev-demo-chat','chat','demo','https://example.invalid','demo','openai','official')
+ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id);
+INSERT INTO channel_spec (channel_id,spec_code,model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity,capability)
+VALUES (LAST_INSERT_ID(),'chat','demo-chat','1k_tokens',1,'points',2,3,1,'chat')
+ON DUPLICATE KEY UPDATE id=id;
+INSERT INTO tenant_app (tenant_id,app_code,granted,enabled)
+SELECT id,'chat',1,1 FROM tenant WHERE sn='demo'
+ON DUPLICATE KEY UPDATE granted=1,enabled=1;
+INSERT INTO membership_plan_app (tenant_id,plan_id,app_code,entitlement)
+SELECT p.tenant_id,p.id,a.app_code,JSON_OBJECT() FROM membership_plan p JOIN tenant t ON t.id=p.tenant_id AND t.sn='demo' JOIN app a ON a.app_code IN ('image','chat')
+ON DUPLICATE KEY UPDATE entitlement=VALUES(entitlement);
 COMMIT;
 SQL
 echo "演示账号均为 owner。平台与租户的密码分别见根目录 .env 中的 PLATFORM_ADMIN_PASSWORD 和 TENANT_ADMIN_PASSWORD。"

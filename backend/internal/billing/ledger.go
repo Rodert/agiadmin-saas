@@ -77,7 +77,7 @@ func AdjustUserPoints(ctx context.Context, db *gorm.DB, tenantID, userID, adminI
 		utf8.RuneCountInString(in.Reason) == 0 || utf8.RuneCountInString(in.Reason) > 255 {
 		return PointAdjustmentResult{}, ErrInput
 	}
-	delta := parsePoints(in.Delta).FloatString(4)
+	delta := parsePoints(in.Delta).FloatString(0)
 	if comparePoints(delta, "0") == 0 {
 		return PointAdjustmentResult{}, ErrInput
 	}

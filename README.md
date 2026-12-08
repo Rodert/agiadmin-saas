@@ -1,12 +1,12 @@
 # agiadmin-saas
 
-多租户 AI 应用平台。后端采用 Go 模块化单体，关系数据保存在 MySQL，Redis 用于短时请求限流。[当前进度与验收清单](docs/progress.md) · [数据库设计评审稿](docs/database-design-review.md)
+多租户 AI 应用平台。后端采用 Go 模块化单体，关系数据保存在 MySQL，Redis 用于短时请求限流。[当前进度与验收清单](docs/progress.md) · [设计锁定清单](docs/design-lock-checklist.md) · [生产部署](docs/deployment.md)
 
 ## 项目目录
 
 | 目录 | 职责 |
 | --- | --- |
-| `backend/migrations` | 十个版本的 MySQL 迁移，覆盖 64 张业务与后台系统表。迁移器另建 `schema_migrations` 跟踪版本 |
+| `backend/migrations` | 十一个版本的 MySQL 迁移，覆盖商业 MVP 业务与后台系统表。迁移器另建 `schema_migrations` 跟踪版本 |
 | `backend/cmd/agiadmin` | HTTP 服务、Worker、建库、人工开站及授权命令的统一入口 |
 | `backend/internal/httpapi` | HTTP 路由、请求校验、会话认证、访问日志 |
 | `backend/internal/tenant`、`identity`、`app` | 租户归属与开站、终端用户会话、应用授权与会员准入 |
@@ -14,7 +14,7 @@
 | `backend/payment` | 独立的支付包，按支付标识下单、查单、验签和登记实收 |
 | `backend/internal/system` | 平台与租户作用域的角色菜单、部门岗位、字典类型、参数、公告、日志、在线会话、定时任务和监控 |
 | `backend/internal/config`、`database` | 环境配置、MySQL 连接池和 GORM 设置 |
-| `frontend` | 平台和租户管理后台，共用 Vue 工程、业务页面和表格 |
+| `frontend` | 平台/租户管理后台与 PC/H5 用户端，共用 Vue 工程 |
 | `miniprogram`、`mobile` | 小程序、手机端预留目录 |
 
 HTTP 层确定租户和用户，再把这两个 ID 交给业务包。业务包接收 context 和 GORM 连接，直接操作本域的表。一次开站或注册所需的写入共用一个本地事务。访问日志带请求 ID、方法、路径、状态和耗时，数据库日志记录慢查询和错误并隐藏绑定参数。
@@ -104,4 +104,4 @@ docker run --rm -v "$PWD/backend:/src" -w /src golang:1.25-alpine sh -c 'go test
 go test -p 1 -tags integration -count=1 ./...
 ```
 
-当前已完成平台与租户隔离、用户会话、角色菜单、基础后台管理、模型规格和定价、任务受理、双边积分预占与结算，以及演示 Provider 的端到端流程。数据库已建任务、文件、支付、分销和结款相关表。字典类型可管理，字典值表已建但尚无接口和页面。当前前端交付平台和租户管理端，用户端网页、小程序和手机端仍待建设。`demo://` 结果仍待转存，真实模型接入、复杂 Worker 重试与回调、支付入账、佣金结算和提现仍待后续设计或实现。
+当前已完成平台与租户隔离、用户会话、角色菜单、基础后台管理、模型规格和定价、任务受理、双边积分预占与结算，以及演示 Provider 的端到端流程。数据库已建任务、文件、支付、分销和结款相关表。字典类型可管理，字典值表已建但尚无接口和页面。当前前端交付平台后台、租户后台和 PC/H5 用户端（`/app`）；小程序和手机端暂缓。真实商户、模型密钥、OSS 与域名需在部署环境配置后联调。

@@ -175,7 +175,9 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 			}
 			return err
 		}
-		if comparePoints(tenantRow.AvailablePoints, q.Supply) < 0 || comparePoints(userRow.AvailablePoints, q.Retail) < 0 {
+		supplyTotal := multiplyPoints(q.Supply, in.RequestedCount)
+		retailTotal := multiplyPoints(q.Retail, in.RequestedCount)
+		if comparePoints(tenantRow.AvailablePoints, supplyTotal) < 0 || comparePoints(userRow.AvailablePoints, retailTotal) < 0 {
 			return ErrInsufficient
 		}
 
@@ -192,7 +194,7 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 		}
 		if err := tx.Exec(`INSERT INTO ai_task
  (task_no,tenant_id,user_id,app_code,operation,business_table,status,progress,estimated_points)
- VALUES (?,?,?,'image','generate','image_task','queued',0,?)`, taskNo, in.TenantID, in.UserID, q.Retail).Error; err != nil {
+ VALUES (?,?,?,'image','generate','image_task','queued',0,?)`, taskNo, in.TenantID, in.UserID, retailTotal).Error; err != nil {
 			return err
 		}
 		var taskID int64
@@ -215,23 +217,23 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 		}
 		if err := tx.Exec(`INSERT INTO consumption_log
  (consume_no,tenant_id,user_id,task_id,call_key,channel_id,spec_id,upstream_request_no,price_snapshot,tenant_reserved,user_reserved)
- VALUES (?,?,?,?,?,?,?,?,?,?,?)`, consumeNo, in.TenantID, in.UserID, taskID, "image", q.ChannelID, q.SpecID, upstreamRequestNo, priceSnapshot, q.Supply, q.Retail).Error; err != nil {
+ VALUES (?,?,?,?,?,?,?,?,?,?,?)`, consumeNo, in.TenantID, in.UserID, taskID, "image", q.ChannelID, q.SpecID, upstreamRequestNo, priceSnapshot, supplyTotal, retailTotal).Error; err != nil {
 			return err
 		}
 		var consumptionID int64
 		if err := tx.Raw("SELECT id FROM consumption_log WHERE consume_no=?", consumeNo).Scan(&consumptionID).Error; err != nil {
 			return err
 		}
-		if err := reserveAccount(tx, in.TenantID, "tenant", in.TenantID, q.Supply, tenantRow.AvailablePoints, tenantRow.FrozenPoints, consumptionID, consumeNo); err != nil {
+		if err := reserveAccount(tx, in.TenantID, "tenant", in.TenantID, supplyTotal, tenantRow.AvailablePoints, tenantRow.FrozenPoints, consumptionID, consumeNo); err != nil {
 			return err
 		}
-		if err := reserveAccount(tx, in.TenantID, "user", in.UserID, q.Retail, userRow.AvailablePoints, userRow.FrozenPoints, consumptionID, consumeNo); err != nil {
+		if err := reserveAccount(tx, in.TenantID, "user", in.UserID, retailTotal, userRow.AvailablePoints, userRow.FrozenPoints, consumptionID, consumeNo); err != nil {
 			return err
 		}
-		if err := tx.Exec("UPDATE tenant SET available_points=?,frozen_points=frozen_points+? WHERE id=?", subtractPoints(tenantRow.AvailablePoints, q.Supply), q.Supply, in.TenantID).Error; err != nil {
+		if err := tx.Exec("UPDATE tenant SET available_points=?,frozen_points=frozen_points+? WHERE id=?", subtractPoints(tenantRow.AvailablePoints, supplyTotal), supplyTotal, in.TenantID).Error; err != nil {
 			return err
 		}
-		if err := tx.Exec("UPDATE user SET available_points=?,frozen_points=frozen_points+? WHERE tenant_id=? AND id=?", subtractPoints(userRow.AvailablePoints, q.Retail), q.Retail, in.TenantID, in.UserID).Error; err != nil {
+		if err := tx.Exec("UPDATE user SET available_points=?,frozen_points=frozen_points+? WHERE tenant_id=? AND id=?", subtractPoints(userRow.AvailablePoints, retailTotal), retailTotal, in.TenantID, in.UserID).Error; err != nil {
 			return err
 		}
 		jobPayload, err := json.Marshal(map[string]any{"provider_type": q.ProviderType, "endpoint": q.Endpoint, "secret_ref": q.SecretRef, "prompt": in.Prompt, "params": json.RawMessage(params), "spec_id": q.SpecID, "requested_count": in.RequestedCount, "consume_no": consumeNo})
@@ -256,7 +258,7 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 			}
 			return err
 		}
-		result = Submission{TaskNo: taskNo, Status: "queued", Progress: 0, SpecID: q.SpecID, Model: q.Model, RequestedCount: in.RequestedCount, RetailPoints: q.Retail, Created: true}
+		result = Submission{TaskNo: taskNo, Status: "queued", Progress: 0, SpecID: q.SpecID, Model: q.Model, RequestedCount: in.RequestedCount, RetailPoints: retailTotal, Created: true}
 		return nil
 	})
 	var duplicate existingSubmissionError
@@ -354,13 +356,23 @@ func parsePoints(value string) *big.Rat {
 func comparePoints(a, b string) int { return parsePoints(a).Cmp(parsePoints(b)) }
 
 func subtractPoints(a, b string) string {
-	return parsePoints(a).Sub(parsePoints(a), parsePoints(b)).FloatString(4)
+	return parsePoints(a).Sub(parsePoints(a), parsePoints(b)).FloatString(0)
 }
 
-func negatePoints(a string) string { return parsePoints(a).Neg(parsePoints(a)).FloatString(4) }
+func negatePoints(a string) string {
+	v := parsePoints(a).Neg(parsePoints(a)).FloatString(0)
+	if v == "-0" {
+		return "0"
+	}
+	return v
+}
 
 func addPoints(a, b string) string {
-	return parsePoints(a).Add(parsePoints(a), parsePoints(b)).FloatString(4)
+	return parsePoints(a).Add(parsePoints(a), parsePoints(b)).FloatString(0)
 }
 
 func equalBytes(a, b []byte) bool { return len(a) == len(b) && string(a) == string(b) }
+
+func multiplyPoints(value string, count int) string {
+	return new(big.Rat).Mul(parsePoints(value), big.NewRat(int64(count), 1)).FloatString(0)
+}

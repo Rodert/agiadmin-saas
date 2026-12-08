@@ -73,7 +73,7 @@ func FinalizeTx(ctx context.Context, tx *gorm.DB, consumptionID int64, in Finali
 	if row.BillingStatus != "reserved" {
 		return nil
 	}
-	if taskRow.Status != "queued" && taskRow.Status != "running" {
+	if taskRow.Status != "queued" && taskRow.Status != "running" && taskRow.Status != "retry_wait" && taskRow.Status != "unknown" && taskRow.Status != "dead" {
 		return ErrSettlementConflict
 	}
 
@@ -200,7 +200,7 @@ func FinalizeTx(ctx context.Context, tx *gorm.DB, consumptionID int64, in Finali
 			taskStatus = "success"
 		}
 		updated := tx.Exec(`UPDATE ai_task SET status=?,progress=100,actual_points=?,finished_at=UTC_TIMESTAMP(6)
- WHERE tenant_id=? AND id=? AND status IN ('queued','running')`, taskStatus, totalUserActual, row.TenantID, row.TaskID)
+ WHERE tenant_id=? AND id=? AND status IN ('queued','running','retry_wait','unknown','dead')`, taskStatus, totalUserActual, row.TenantID, row.TaskID)
 		if updated.Error != nil {
 			return updated.Error
 		}
@@ -222,9 +222,15 @@ func parsePoints(value string) *big.Rat {
 	return r
 }
 func addPoints(a, b string) string {
-	return parsePoints(a).Add(parsePoints(a), parsePoints(b)).FloatString(4)
+	return parsePoints(a).Add(parsePoints(a), parsePoints(b)).FloatString(0)
 }
 func subtractPoints(a, b string) string {
-	return parsePoints(a).Sub(parsePoints(a), parsePoints(b)).FloatString(4)
+	return parsePoints(a).Sub(parsePoints(a), parsePoints(b)).FloatString(0)
 }
-func negatePoints(a string) string { return parsePoints(a).Neg(parsePoints(a)).FloatString(4) }
+func negatePoints(a string) string {
+	v := parsePoints(a).Neg(parsePoints(a)).FloatString(0)
+	if v == "-0" {
+		return "0"
+	}
+	return v
+}

@@ -2,15 +2,15 @@ package billing
 
 import "testing"
 
-func TestPointArithmeticUsesFourDecimalPlaces(t *testing.T) {
+func TestPointArithmeticUsesIntegerPoints(t *testing.T) {
 	tests := []struct {
 		name string
 		got  string
 		want string
 	}{
-		{name: "add", got: addPoints("1.125", "2.0007"), want: "3.1257"},
-		{name: "subtract", got: subtractPoints("1", "2.0001"), want: "-1.0001"},
-		{name: "negate", got: negatePoints("0.2501"), want: "-0.2501"},
+		{name: "add", got: addPoints("1.125", "2.0007"), want: "3"},
+		{name: "subtract", got: subtractPoints("1", "2.0001"), want: "-1"},
+		{name: "negate", got: negatePoints("0.2501"), want: "0"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

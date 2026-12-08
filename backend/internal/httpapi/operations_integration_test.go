@@ -135,7 +135,7 @@ func TestOperatingRules(t *testing.T) {
 	// A positive credit can repay an existing debt in instalments.
 	_, err = pool.Exec("UPDATE user SET available_points=-2 WHERE tenant_id=? AND id=?", a.ID, ua.ID)
 	must(t, err)
-	for _, credit := range []struct{ no, balance string }{{"partial-credit", "-1.0000"}, {"final-credit", "0.0000"}} {
+	for _, credit := range []struct{ no, balance string }{{"partial-credit", "-1"}, {"final-credit", "0"}} {
 		doc := fmt.Sprintf(`{"request_no":"%s","delta":"1","reason":"credit"}`, credit.no)
 		has(call("POST", ah, adjustPath, doc, "owner", "", 200), credit.balance, true)
 	}
@@ -221,8 +221,8 @@ func TestOperatingRules(t *testing.T) {
 	has(call("GET", ah, tenantMenu, "", "owner", "", 200), "image-prices", true)
 	tenantPrices := call("GET", ah, "/v1/admin/image-prices", "", "owner", "", 200)
 	has(tenantPrices, "supply_points", false)
-	has(tenantPrices, `"retail_points":"0.0000"`, true)
-	has(call("GET", ph, "/v1/admin/image-prices", "", account, "", 200), `"supply_points":"4.0000"`, true)
+	has(tenantPrices, `"retail_points":"0"`, true)
+	has(call("GET", ph, "/v1/admin/image-prices", "", account, "", 200), `"supply_points":"4"`, true)
 	_, err = pool.Exec("UPDATE tenant_app SET expires_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND app_code='image'", a.ID)
 	must(t, err)
 	has(call("GET", ah, tenantMenu, "", "owner", "", 200), "image-prices", false)
@@ -242,7 +242,7 @@ func TestOperatingRules(t *testing.T) {
 	}
 	other, err := billing.ImagePrices(ctx, db, b.ID)
 	must(t, err)
-	if find(items) != "0.0000" || find(other) != "8.0000" || strings.Contains(string(prices), "supply") {
+	if find(items) != "0" || find(other) != "8" || strings.Contains(string(prices), "supply") {
 		t.Fatalf("incorrect public quote")
 	}
 	merchant := insert("INSERT INTO payment_merchant (owner_type,owner_id,channel,merchant_no,credential_ref) VALUES ('platform',0,'test',?,'test')", tag)
@@ -262,13 +262,13 @@ func TestOperatingRules(t *testing.T) {
 	refundPath := "/v1/admin/refund-records"
 	call("POST", bh, refundPath, body(), "owner", "", 404)
 	call("POST", ah, refundPath, body(), "owner", "", 200)
-	if balance() != "0.0000" {
+	if balance() != "0" {
 		t.Fatal("refund did not clear available points")
 	}
 	call("GET", ah, "/v1/me", "", "", token, 200)
 	update(9, 0)
 	call("POST", ah, refundPath, body(), "owner", "", 200)
-	if balance() != "9.0000" {
+	if balance() != "9" {
 		t.Fatal("retry cleared new credit")
 	}
 	in.RefundNo = "r2-" + tag
@@ -281,18 +281,18 @@ func TestOperatingRules(t *testing.T) {
 	update(9, 3)
 	platformPath := fmt.Sprintf("/v1/admin/tenants/%d/refund-records", a.ID)
 	pending := call("POST", ph, platformPath, body(), account, "", 200)
-	if !strings.Contains(string(pending), "pending") || balance() != "9.0000" {
+	if !strings.Contains(string(pending), "pending") || balance() != "9" {
 		t.Fatal("expected pending closeout")
 	}
 	call("GET", ah, "/v1/me", "", "", token, 401)
 	update(12, 0)
 	call("POST", ph, platformPath, body(), account, "", 200)
-	if balance() != "12.0000" {
+	if balance() != "12" {
 		t.Fatal("passive retry cleared pending refund")
 	}
 	in.FinishPending = true
 	call("POST", ph, platformPath, body(), account, "", 200)
-	if balance() != "0.0000" {
+	if balance() != "0" {
 		t.Fatal("expected explicit closeout")
 	}
 	var count int

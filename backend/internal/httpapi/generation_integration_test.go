@@ -126,11 +126,11 @@ func TestImageSubmissionReservesBothBalancesAndIsIdempotent(t *testing.T) {
 	}
 	var available, frozen string
 	must(t, pool.QueryRow("SELECT available_points,frozen_points FROM tenant WHERE id=?", site.ID).Scan(&available, &frozen))
-	if available != "17.0000" || frozen != "3.0000" {
+	if available != "17" || frozen != "3" {
 		t.Fatalf("unexpected tenant balance %s/%s", available, frozen)
 	}
 	must(t, pool.QueryRow("SELECT available_points,frozen_points FROM user WHERE tenant_id=? AND id=?", site.ID, user.ID).Scan(&available, &frozen))
-	if available != "25.0000" || frozen != "5.0000" {
+	if available != "25" || frozen != "5" {
 		t.Fatalf("unexpected user balance %s/%s", available, frozen)
 	}
 	var tasks, jobs, entries int

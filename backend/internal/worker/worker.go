@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"agiadmin/backend/internal/billing"
+	"agiadmin/backend/internal/modelgate"
 	"agiadmin/backend/internal/provider"
 	"agiadmin/backend/internal/task"
 	"gorm.io/gorm"
@@ -23,14 +25,16 @@ type Runner struct {
 }
 
 type call struct {
-	ProviderType string
-	RequestID    string
-	Endpoint     string
-	SecretRef    string
-	Model        string
-	Prompt       string
-	Params       []byte
-	Count        int
+	SupplyPerImage string
+	RetailPerImage string
+	ProviderType   string
+	RequestID      string
+	Endpoint       string
+	SecretRef      string
+	Model          string
+	Prompt         string
+	Params         []byte
+	Count          int
 }
 
 type payload struct {
@@ -87,7 +91,21 @@ func (r Runner) ProcessOnce(ctx context.Context) (bool, error) {
 		return true, r.fail(ctx, job, "任务请求数量无效")
 	}
 
-	callCtx, cancel := context.WithTimeout(ctx, providerTimeout)
+	heartbeatDone := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-heartbeatDone:
+				return
+			case <-ticker.C:
+				_ = task.Heartbeat(ctx, r.DB, job.ID, job.LeaseToken)
+			}
+		}
+	}()
+	defer close(heartbeatDone)
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	result, err := adapter.Generate(callCtx, provider.Request{
 		RequestID: request.RequestID,
 		Endpoint:  request.Endpoint,
@@ -99,7 +117,14 @@ func (r Runner) ProcessOnce(ctx context.Context) (bool, error) {
 	})
 	cancel()
 	if err != nil {
-		return true, r.fail(ctx, job, "Provider 调用失败")
+		switch modelgate.AcceptanceOf(err) {
+		case modelgate.AcceptanceNotAccepted:
+			return true, task.RetryOrDead(ctx, r.DB, job.ID, job.LeaseToken, err.Error())
+		case modelgate.AcceptanceUnknown:
+			return true, task.MarkUnknown(ctx, r.DB, job.ID, job.LeaseToken, err.Error())
+		default:
+			return true, r.fail(ctx, job, "Provider 调用失败")
+		}
 	}
 	if len(result.Outputs) == 0 || len(result.Outputs) > request.Count {
 		return true, r.fail(ctx, job, "Provider 返回结果数量无效")
@@ -110,8 +135,10 @@ func (r Runner) ProcessOnce(ctx context.Context) (bool, error) {
 		outputs = append(outputs, task.Output{Key: output.Key, URL: output.URL})
 	}
 	err = task.CompleteWithResults(ctx, r.DB, job.ID, job.LeaseToken, billing.FinalizeInput{
-		Success: true,
-		Usage:   result.Usage,
+		Success:      true,
+		TenantActual: multiplyDecimal(request.SupplyPerImage, len(result.Outputs)),
+		UserActual:   multiplyDecimal(request.RetailPerImage, len(result.Outputs)),
+		Usage:        result.Usage,
 	}, outputs)
 	if errors.Is(err, task.ErrLeaseLost) {
 		return true, nil
@@ -126,11 +153,13 @@ func (r Runner) ProcessOnce(ctx context.Context) (bool, error) {
 func (r Runner) loadCall(ctx context.Context, job task.Job) (call, error) {
 	var data payload
 	var raw struct {
-		RequestID string `gorm:"column:upstream_request_no"`
-		Model     string
-		Payload   []byte
+		RequestID      string `gorm:"column:upstream_request_no"`
+		Model          string
+		SupplyPerImage string
+		RetailPerImage string
+		Payload        []byte
 	}
-	if err := r.DB.WithContext(ctx).Raw(`SELECT c.upstream_request_no,JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.model')) AS model,j.payload
+	if err := r.DB.WithContext(ctx).Raw(`SELECT c.upstream_request_no,JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.model')) AS model,JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.supply')) AS supply_per_image,JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.retail')) AS retail_per_image,j.payload
 FROM ai_task_job j
 JOIN consumption_log c ON c.tenant_id=j.tenant_id AND c.task_id=j.task_id AND c.id=j.consumption_id
 WHERE j.id=?`, job.ID).Scan(&raw).Error; err != nil {
@@ -149,6 +178,7 @@ WHERE j.id=?`, job.ID).Scan(&raw).Error; err != nil {
 		return call{}, errors.New("job payload is incomplete")
 	}
 	return call{
+		SupplyPerImage: raw.SupplyPerImage, RetailPerImage: raw.RetailPerImage,
 		ProviderType: data.ProviderType,
 		RequestID:    raw.RequestID,
 		Endpoint:     data.Endpoint,
@@ -170,4 +200,10 @@ func (r Runner) logger() *slog.Logger {
 		return r.Log
 	}
 	return slog.Default()
+}
+
+func multiplyDecimal(value string, count int) string {
+	var v float64
+	fmt.Sscanf(value, "%f", &v)
+	return fmt.Sprintf("%.0f", v*float64(count))
 }

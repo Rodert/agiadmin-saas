@@ -14,8 +14,9 @@ import (
 )
 
 type credentials struct {
-	Account  string `json:"account"`
-	Password string `json:"password"`
+	Account    string `json:"account"`
+	Password   string `json:"password"`
+	InviteCode string `json:"invite_code,omitempty"`
 }
 
 // Set the expiry atomically so a process exit cannot leave a permanent limit.
@@ -69,6 +70,14 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := identity.Register(r.Context(), s.db, site(r).ID, c.Account, c.Password)
+	if err == nil && c.InviteCode != "" {
+		var inviter int64
+		_ = s.db.WithContext(r.Context()).Raw(`SELECT user_id FROM distribution_relation WHERE tenant_id=? AND invite_code=?`, site(r).ID, c.InviteCode).Scan(&inviter).Error
+		code := "u" + fmt.Sprint(u.ID) + "-" + randNo("inv")[4:12]
+		if inviter > 0 && inviter != u.ID {
+			_ = s.db.WithContext(r.Context()).Exec(`INSERT INTO distribution_relation (tenant_id,user_id,inviter_user_id,invite_code,bound_at) VALUES (?,?,?,?,UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE inviter_user_id=VALUES(inviter_user_id),bound_at=VALUES(bound_at)`, site(r).ID, u.ID, inviter, code).Error
+		}
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return

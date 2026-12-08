@@ -52,6 +52,12 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 
 	protect := func(feature string, handler adminHandler) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
+			for _, frozen := range []string{"departments", "posts", "dicts", "notices", "jobs", "codegen"} {
+				if feature == frozen || strings.HasPrefix(feature, frozen+"-") {
+					reply(w, 404, map[string]string{"error": "not_found"})
+					return
+				}
+			}
 			scopeID := scope(r)
 			systemScope := system.PlatformScope()
 			adminType := "platform_admin"
@@ -134,6 +140,7 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 			handler(aw, r, scopeID, actor)
 		}
 	}
+	s.extendedAdmin(mux, platform, protect)
 	s.management(mux, platform, protect)
 	s.systemManagement(mux, platform, protect)
 	mux.HandleFunc("GET /v1/admin/"+area+"/menu", protect("menu", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
@@ -339,33 +346,6 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 		}
 		s.log.Info("image_price_updated", "scope_id", scopeID, "admin_id", actor.ID, "spec_id", spec)
 		w.WriteHeader(204)
-	}))
-	path := "POST /v1/admin/refund-records"
-	if platform {
-		path = "POST /v1/admin/tenants/{tenant}/refund-records"
-	}
-	mux.HandleFunc(path, protect("refund-records", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
-		actorType := "tenant_admin"
-		if platform {
-			id, err := strconv.ParseInt(r.PathValue("tenant"), 10, 64)
-			if err != nil || id <= 0 {
-				s.fail(w, r, billing.ErrInput)
-				return
-			}
-			scopeID = id
-			actorType = "platform_admin"
-		}
-		var in billing.ManualRefund
-		if !s.decode(w, r, &in) {
-			return
-		}
-		result, err := billing.RecordRefund(r.Context(), s.db, scopeID, actor.ID, actorType, in)
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		s.log.Info("manual_refund_recorded", "tenant_id", scopeID, "operator_type", actorType, "operator_id", actor.ID, "refund_no", result.RefundNo, "account_action", result.AccountAction)
-		reply(w, 200, result)
 	}))
 }
 

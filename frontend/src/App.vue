@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElButton, ElInput } from 'element-plus'
 import { base, entry, loadEntry, session, signIn, signOut } from './admin'
 import AdminLayout from './layout/AdminLayout.vue'
+import UserApp from './views/UserApp.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -51,7 +52,8 @@ function enterTenant() {
 </script>
 
 <template>
-  <AdminLayout v-if="session" :name="site.name" :area="areaName" :account="session.account"
+  <UserApp v-if="route.path.endsWith('/app')" />
+  <AdminLayout v-else-if="session" :name="site.name" :area="areaName" :account="session.account"
     :items="session.items" :base="base" :title="selected?.label || '页面不可用'" @logout="signOut">
     <RouterView v-if="selected" :key="selected.key" :scope="entry" @brand-updated="name => site.name = name" />
     <div v-else class="panel">请从菜单选择当前账号可访问的页面。</div>

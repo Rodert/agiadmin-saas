@@ -16,9 +16,13 @@ import (
 )
 
 type Site struct {
-	ID   int64  `json:"id"`
-	SN   string `json:"sn"`
-	Name string `json:"name"`
+	ID           int64  `json:"id"`
+	SN           string `json:"sn"`
+	Name         string `json:"name"`
+	LogoKey      string `json:"logo_key,omitempty"`
+	Contact      string `json:"contact,omitempty"`
+	ThemeColor   string `json:"theme_color,omitempty"`
+	Announcement string `json:"announcement,omitempty"`
 }
 
 var ErrDetails = errors.New("invalid site code, site name, administrator or password (8–72 bytes)")
@@ -57,7 +61,8 @@ func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string
 	}
 	err = func() error {
 		// A repeated command must never reset the existing administrator's password.
-		if err := tx.Table("tenant").Create(&site).Error; err != nil {
+		row := map[string]any{"sn": sn, "name": name}
+		if err := tx.Table("tenant").Create(row).Error; err != nil {
 			var duplicate *driver.MySQLError
 			if !errors.As(err, &duplicate) || duplicate.Number != 1062 {
 				return err
@@ -77,6 +82,9 @@ func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string
 			}
 			site = existing.Site
 			return nil
+		}
+		if err := tx.Table("tenant").Select("id").Where("sn=?", sn).Scan(&site.ID).Error; err != nil {
+			return err
 		}
 		if err := tx.Exec("INSERT INTO tenant_brand (tenant_id,site_name) VALUES (?,?)", site.ID, name).Error; err != nil {
 			return err
@@ -118,7 +126,7 @@ func Resolve(ctx context.Context, db *gorm.DB, platform, host, path string) (Sit
 		host = h
 	}
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	query := db.WithContext(ctx).Table("tenant t").Select("t.id,t.sn,b.site_name AS name").
+	query := db.WithContext(ctx).Table("tenant t").Select("t.id,t.sn,b.site_name AS name,COALESCE(b.logo_key,'') AS logo_key,COALESCE(b.contact,'') AS contact,b.theme_color,b.announcement").
 		Joins("JOIN tenant_brand b ON b.tenant_id=t.id").
 		Where("t.status='active' AND (t.contract_expires_at IS NULL OR t.contract_expires_at > UTC_TIMESTAMP(6))")
 	suffix := "." + platform
