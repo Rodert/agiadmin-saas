@@ -43,6 +43,8 @@ func TestCustomAdminRoleIsTenantScopedAndEnforced(t *testing.T) {
 	must(t, err)
 	b, err := tenant.Create(ctx, db, "role-b-"+suffix, "Role B", "owner", password)
 	must(t, err)
+	_, err = pool.Exec("UPDATE tenant_admin SET must_change_password=0 WHERE tenant_id IN (?,?)", a.ID, b.ID)
+	must(t, err)
 	hostA := a.SN + "." + settings.PlatformHost
 	hostB := b.SN + "." + settings.PlatformHost
 	roleCode := "limited-" + suffix
@@ -66,6 +68,8 @@ func TestCustomAdminRoleIsTenantScopedAndEnforced(t *testing.T) {
 
 	call("POST", hostA, "/v1/admin/system/roles", `{"code":"`+roleCode+`","name":"Overview reader","status":"active","menu_keys":["overview"]}`, "owner", 204)
 	call("POST", hostA, "/v1/admin/admins", `{"account":"limited","password":"integration-owner","role":"`+roleCode+`"}`, "owner", 204)
+	_, err = pool.Exec("UPDATE tenant_admin SET must_change_password=0 WHERE tenant_id=? AND account='limited'", a.ID)
+	must(t, err)
 
 	menu := string(call("GET", hostA, "/v1/admin/tenant/menu", "", "limited", 200))
 	if !strings.Contains(menu, `"key":"overview"`) || strings.Contains(menu, `"key":"users"`) {

@@ -36,6 +36,8 @@ HTTP 层确定租户和用户，再把这两个 ID 交给业务包。业务包�
 
 系统没有写死的默认密码。`dev-up.sh --demo` 首次运行生成根目录 `.env` 随机密码，平台与演示租户账号均为 `owner`，密码分别见 `.env` 的 `PLATFORM_ADMIN_PASSWORD` / `TENANT_ADMIN_PASSWORD`。生产初始化：`PLATFORM_ADMIN_PASSWORD=<强密码> agiadmin create-platform-admin -account <账号>` 创建平台管理员；`TENANT_ADMIN_PASSWORD=<强密码> agiadmin create-tenant -sn <编码> -name <站名> -admin <账号>` 开租户。普通用户在租户站点自助注册（邮箱或手机号）。
 
+所有管理员创建入口（初始化命令、平台后台开租户、管理员管理页新增）设置的都是初始密码：首次登录必须修改，新密码不能与初始密码相同；改密前除入口信息与改密接口外，其他管理接口返回 403 `must_change_password`。普通用户自助注册不强制改密。
+
 如果本机的 `localhost:5173` 已被其他服务占用，平台入口也可以使用 `http://127.0.0.1:5173/platform`。演示租户仍使用 `http://demo.localhost:5173/tenant`。
 
 也可以在 `http://localhost:5173/tenant` 输入开站时输出的租户 ID。平台工作台可以开站、启停租户及授予生图权限。租户工作台可以管理本站用户、设置站点资料。两端均支持管理员管理、修改本人密码、模型定价和退款联系方式。演示规格按实际交付张数计费，默认每张供货 3 积分、零售 5 积分，用于调试改价。演示 Worker 会生成 `demo://` 结果用于走通流程，不调用真实模型。

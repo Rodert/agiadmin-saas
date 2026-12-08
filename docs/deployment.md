@@ -18,6 +18,8 @@
 - 普通用户在租户站点自助注册（邮箱或手机号），无需预置。
 本地演示 `./scripts/dev-up.sh --demo` 首次生成根目录 `.env` 随机密码，平台/演示租户账号均为 `owner`，密码见 `.env` 的 `PLATFORM_ADMIN_PASSWORD` / `TENANT_ADMIN_PASSWORD`。
 
+所有管理员创建入口（初始化命令、平台后台开租户、管理员管理页新增）设置的都是初始密码：首次登录必须修改，新密码不能与初始密码相同；改密前除入口信息与改密接口外，其他管理接口返回 403 `must_change_password`。普通用户自助注册不强制改密。
+
 ## 上线顺序
 1. 备份数据库；在独立空库执行 `agiadmin migrate` 验证迁移可重建。
 2. 部署 API 与 Worker，检查 `/health/ready`。

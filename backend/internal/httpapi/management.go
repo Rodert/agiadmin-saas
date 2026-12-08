@@ -14,10 +14,11 @@ import (
 )
 
 type adminActor struct {
-	ID           int64
-	Account      string
-	Access       system.Access `gorm:"-"`
-	PasswordHash string
+	ID                 int64
+	Account            string
+	Access             system.Access `gorm:"-"`
+	PasswordHash       string
+	MustChangePassword bool
 }
 type adminHandler func(http.ResponseWriter, *http.Request, int64, adminActor)
 type adminGuard func(string, adminHandler) http.HandlerFunc

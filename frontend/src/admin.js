@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 
 export const session = ref(null)
+export const pendingChange = ref(null)
 let authorization = ''
 
 const messages = {
@@ -15,6 +16,7 @@ const messages = {
 export function signOut() {
   authorization = ''
   session.value = null
+  pendingChange.value = null
 }
 
 // The backend resolves the site from Host and the optional /t/{id} prefix.
@@ -31,7 +33,10 @@ async function request(path, { method = 'GET', body, auth = authorization } = {}
   })
   if (!response.ok) {
     if (response.status === 401 && auth === authorization) signOut()
-    throw new Error(messages[response.status] || '服务暂时不可用，请重试。')
+    const data = await response.json().catch(() => ({}))
+    const error = new Error(data.error === 'password_unchanged' ? '新密码不能与当前密码相同。' : messages[response.status] || '服务暂时不可用，请重试。')
+    error.code = data.error
+    throw error
   }
   if (response.status !== 204) return response.json()
 }
@@ -41,10 +46,27 @@ export const loadEntry = () => request('admin/entry', { auth: '' })
 export async function signIn(account, password) {
   const bytes = new TextEncoder().encode(account + ':' + password)
   const auth = 'Basic ' + btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''))
-  const menu = await request('admin/' + entry + '/menu', { auth })
+  let menu
+  try {
+    menu = await request('admin/' + entry + '/menu', { auth })
+  } catch (e) {
+    if (e.code === 'must_change_password') {
+      authorization = auth
+      pendingChange.value = { account }
+      return
+    }
+    throw e
+  }
   if (menu.scope !== entry) throw new Error('账号与后台入口不匹配。')
   authorization = auth
   session.value = { account, role: menu.role, items: menu.items, permissions: menu.permissions }
+}
+
+export async function changeInitialPassword(next) {
+  const account = pendingChange.value?.account
+  await request('admin/security', { method: 'PUT', body: { password: next } })
+  pendingChange.value = null
+  await signIn(account, next)
 }
 
 export const can = (permission) => session.value?.permissions.includes(permission) ?? false

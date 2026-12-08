@@ -84,7 +84,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 			return err
 		}
 		return db.Transaction(func(tx *gorm.DB) error {
-			if err := tx.Exec("INSERT INTO platform_admin (account,password_hash,role) VALUES (?,?,'owner')", *account, string(hash)).Error; err != nil {
+			if err := tx.Exec("INSERT INTO platform_admin (account,password_hash,must_change_password,role) VALUES (?,?,1,'owner')", *account, string(hash)).Error; err != nil {
 				return err
 			}
 			var row struct{ ID int64 }

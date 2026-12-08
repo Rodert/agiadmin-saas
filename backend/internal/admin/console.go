@@ -110,7 +110,7 @@ func AddAdmin(ctx context.Context, db *gorm.DB, site int64, account, password, r
 	if err != nil {
 		return err
 	}
-	values := map[string]any{"account": account, "password_hash": string(hash), "role": role}
+	values := map[string]any{"account": account, "password_hash": string(hash), "must_change_password": true, "role": role}
 	if site != 0 {
 		values["tenant_id"] = site
 	}
@@ -275,9 +275,14 @@ func SaveBrand(ctx context.Context, db *gorm.DB, site int64, b Brand) error {
 	return db.WithContext(ctx).Table("tenant_brand").Where("tenant_id=?", site).Updates(map[string]any{"site_name": b.Name, "contact": b.Contact}).Error
 }
 
+var ErrSamePassword = errors.New("new password must differ from the current password")
+
 func ChangePassword(ctx context.Context, db *gorm.DB, site, id int64, old, next string) error {
 	if len(next) < 8 || len(next) > 72 {
 		return identity.ErrInput
+	}
+	if next == old {
+		return ErrSamePassword
 	}
 	var row struct{ PasswordHash string }
 	q := func() *gorm.DB {
@@ -293,7 +298,7 @@ func ChangePassword(ctx context.Context, db *gorm.DB, site, id int64, old, next 
 	if err != nil {
 		return err
 	}
-	change := q().Where("password_hash=?", row.PasswordHash).Update("password_hash", string(hash))
+	change := q().Where("password_hash=?", row.PasswordHash).Updates(map[string]any{"password_hash": string(hash), "must_change_password": false})
 	if change.Error != nil {
 		return change.Error
 	}

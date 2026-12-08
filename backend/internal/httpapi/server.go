@@ -171,6 +171,8 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		code, msg = 400, "invalid_role"
 	case errors.Is(err, system.ErrForbidden):
 		code, msg = 403, "forbidden"
+	case errors.Is(err, admin.ErrSamePassword):
+		code, msg = 400, "password_unchanged"
 	case errors.Is(err, billing.ErrInput), errors.Is(err, identity.ErrInput), errors.Is(err, tenant.ErrDetails):
 		code, msg = 400, "invalid_input"
 	case errors.As(err, &mysqlErr) && mysqlErr.Number == 1062:

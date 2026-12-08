@@ -1908,7 +1908,7 @@
         ],
         "summary": "修改本人后台密码",
         "operationId": "changePassword",
-        "description": "新密码 8 至 72 字节，改后请求使用新密码。 权限键 security。",
+        "description": "新密码 8 至 72 字节且不能与当前密码相同（相同返回 400 password_unchanged），改后请求使用新密码。管理员初始密码首次登录必须先调用本接口改密；改密前其他管理接口返回 403 must_change_password。本接口对所有已认证管理员开放。",
         "x-route-scopes": [
           "platform",
           "tenant"

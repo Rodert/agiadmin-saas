@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElButton, ElInput } from 'element-plus'
-import { base, entry, loadEntry, session, signIn, signOut } from './admin'
+import { base, changeInitialPassword, entry, loadEntry, pendingChange, session, signIn, signOut } from './admin'
 import AdminLayout from './layout/AdminLayout.vue'
 import UserApp from './views/UserApp.vue'
 
@@ -13,6 +13,8 @@ const account = ref('')
 const password = ref('')
 const tenantId = ref('')
 const busy = ref(false)
+const nextPassword = ref('')
+const confirmPassword = ref('')
 const error = ref('')
 const supported = ['platform', 'tenant'].includes(entry)
 const areaName = entry === 'platform' ? '平台后台' : '租户后台'
@@ -43,6 +45,18 @@ async function login() {
   try {
     await signIn(account.value.trim(), password.value)
     password.value = ''
+  } catch (e) { error.value = e.message }
+  finally { busy.value = false }
+}
+
+async function changePassword() {
+  error.value = ''
+  if (nextPassword.value !== confirmPassword.value) { error.value = '两次填写的密码不一致。'; return }
+  busy.value = true
+  try {
+    await changeInitialPassword(nextPassword.value)
+    nextPassword.value = ''
+    confirmPassword.value = ''
   } catch (e) { error.value = e.message }
   finally { busy.value = false }
 }
@@ -80,6 +94,19 @@ function enterTenant() {
           <ElButton native-type="submit" type="primary">进入租户后台</ElButton>
         </form>
         <p v-else>当前站点为 {{ site.name }}。<a :href="base.replace(/platform$/, 'tenant')">进入租户后台</a></p>
+      </template>
+      <template v-else-if="pendingChange">
+        <h1>首次登录，请修改初始密码</h1>
+        <p class="muted">账号 {{ pendingChange.account }} 使用的是初始化密码，修改后才能进入后台。新密码不能与初始密码相同。</p>
+        <form @submit.prevent="changePassword">
+          <label for="next-password">新密码</label>
+          <ElInput id="next-password" v-model="nextPassword" required type="password" minlength="8" maxlength="72" autocomplete="new-password" />
+          <label for="confirm-password">确认新密码</label>
+          <ElInput id="confirm-password" v-model="confirmPassword" required type="password" autocomplete="new-password" />
+          <p v-if="error" role="alert" class="error">{{ error }}</p>
+          <ElButton native-type="submit" type="primary" :loading="busy">修改密码并进入后台</ElButton>
+          <ElButton @click="signOut">退出登录</ElButton>
+        </form>
       </template>
       <template v-else>
         <h1>{{ entry === 'tenant' ? site.name : '平台后台' }}</h1>

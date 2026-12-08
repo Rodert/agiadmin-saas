@@ -89,7 +89,7 @@ func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string
 		if err := tx.Exec("INSERT INTO tenant_brand (tenant_id,site_name) VALUES (?,?)", site.ID, name).Error; err != nil {
 			return err
 		}
-		if err := tx.Exec("INSERT INTO tenant_admin (tenant_id,account,password_hash,role) VALUES (?,?,?,'owner')", site.ID, account, string(hash)).Error; err != nil {
+		if err := tx.Exec("INSERT INTO tenant_admin (tenant_id,account,password_hash,must_change_password,role) VALUES (?,?,?,1,'owner')", site.ID, account, string(hash)).Error; err != nil {
 			return err
 		}
 		if err := tx.Exec("INSERT INTO membership_plan (tenant_id,plan_code,name,is_default) VALUES (?,'free','免费会员',1)", site.ID).Error; err != nil {

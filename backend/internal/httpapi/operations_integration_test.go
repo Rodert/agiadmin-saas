@@ -53,6 +53,11 @@ func TestOperatingRules(t *testing.T) {
 	platformID, err := platformRow.LastInsertId()
 	must(t, err)
 	must(t, system.BindAdminRole(ctx, db, system.PlatformScope(), "platform_admin", platformID, "owner"))
+	// Setup accounts simulate administrators who already changed their initial password.
+	_, err = pool.Exec("UPDATE tenant_admin SET must_change_password=0 WHERE tenant_id IN (?,?)", a.ID, b.ID)
+	must(t, err)
+	_, err = pool.Exec("UPDATE platform_admin SET must_change_password=0 WHERE id=?", platformID)
+	must(t, err)
 	call := func(method, host, path, body, login, token string, want int) []byte {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -71,6 +76,29 @@ func TestOperatingRules(t *testing.T) {
 			t.Fatalf("%s %s%s got %d want %d: %s", method, host, path, w.Code, want, w.Body.String())
 		}
 		return w.Body.Bytes()
+	}
+	// Initial passwords force a change before any other admin API works.
+	fc, err := tenant.Create(ctx, db, "ops-fc-"+tag, "FC", "owner", pass)
+	must(t, err)
+	fh := fc.SN + "." + settings.PlatformHost
+	if body := call("GET", fh, "/v1/admin/tenant/menu", "", "owner", "", 403); !strings.Contains(string(body), "must_change_password") {
+		t.Fatalf("expected must_change_password, got %s", body)
+	}
+	if body := call("PUT", fh, "/v1/admin/security", `{"password":"`+pass+`"}`, "owner", "", 400); !strings.Contains(string(body), "password_unchanged") {
+		t.Fatalf("expected password_unchanged, got %s", body)
+	}
+	call("PUT", fh, "/v1/admin/security", `{"password":"`+pass+`-changed"}`, "owner", "", 204)
+	call("GET", fh, "/v1/admin/tenant/menu", "", "owner", "", 401)
+	{
+		r := httptest.NewRequest("GET", "/v1/admin/tenant/menu", nil)
+		r.Host = fh
+		r.RemoteAddr = "test-" + tag + ":80"
+		r.SetBasicAuth("owner", pass+"-changed")
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("menu after password change got %d: %s", w.Code, w.Body.String())
+		}
 	}
 	readCard := func(host string) billing.Contact {
 		var c billing.Contact
@@ -165,6 +193,9 @@ func TestOperatingRules(t *testing.T) {
 	token, err = identity.Login(ctx, db, settings.TokenKey, a.ID, "customer@test.com", pass)
 	must(t, err)
 	call("POST", ah, "/v1/admin/admins", `{"account":"reader","password":"test-owner-password","role":"viewer"}`, "owner", "", 204)
+	has(call("GET", ah, tenantMenu, "", "reader", "", 403), "must_change_password", true)
+	_, err = pool.Exec("UPDATE tenant_admin SET must_change_password=0 WHERE tenant_id=? AND account='reader'", a.ID)
+	must(t, err)
 	has(call("GET", ah, tenantMenu, "", "reader", "", 200), "overview", true)
 	has(call("GET", ah, tenantMenu, "", "reader", "", 200), "users", false)
 	call("GET", ah, "/v1/admin/users", "", "reader", "", 403)

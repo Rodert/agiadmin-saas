@@ -108,7 +108,11 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 			}
 			actor.Access = access
 			s.recordAdminLogin(r, systemScope, adminType, actor.ID, account, true, "success")
-			allowed := feature == "menu"
+			if actor.MustChangePassword && feature != "security" {
+				reply(w, 403, map[string]string{"error": "must_change_password"})
+				return
+			}
+			allowed := feature == "menu" || feature == "security"
 			for _, key := range strings.Split(feature, "|") {
 				allowed = allowed || slices.Contains(access.Permissions, key)
 			}
