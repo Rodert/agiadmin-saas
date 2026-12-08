@@ -10,9 +10,10 @@
 | `backend/cmd/agiadmin` | HTTP 服务、Worker、建库、人工开站及授权命令的统一入口 |
 | `backend/internal/httpapi` | HTTP 路由、请求校验、会话认证、访问日志 |
 | `backend/internal/tenant`、`identity`、`app` | 租户归属与开站、终端用户会话、应用授权与会员准入 |
-| `backend/internal/task`、`backend/internal/billing`、`backend/internal/provider`、`backend/internal/worker` | 任务受理、积分预占、任务详情与历史、模型报价、Provider 接口、演示 Worker、客服配置和人工退款登记 |
+| `backend/internal/task`、`backend/internal/billing`、`backend/internal/provider`、`backend/internal/worker` | 任务受理、积分预占、任务详情与历史、模型报价、Provider 接口、Worker 重试/死信、客服联系方式配置 |
 | `backend/payment` | 独立的支付包，按支付标识下单、查单、验签和登记实收 |
-| `backend/internal/system` | 平台与租户作用域的角色菜单、部门岗位、字典类型、参数、公告、日志、在线会话、定时任务和监控 |
+| `backend/internal/system` | 平台与租户作用域的角色菜单（两级分组）、参数、审计/登录日志、在线会话和监控 |
+| `backend/internal/commerce`、`modelgate`、`assetstore` | 租户自收商业运营（订单、兑换码、分销、会员、财务调整）、厂商模型网关、资产存储与保留清理 |
 | `backend/internal/config`、`database` | 环境配置、MySQL 连接池和 GORM 设置 |
 | `frontend` | 平台/租户管理后台与 PC/H5 用户端，共用 Vue 工程 |
 | `miniprogram`、`mobile` | 小程序、手机端预留目录 |
@@ -33,9 +34,11 @@ HTTP 层确定租户和用户，再把这两个 ID 交给业务包。业务包�
 | 演示租户 | `http://demo.localhost:5173/tenant` | `owner` | `TENANT_ADMIN_PASSWORD` |
 | API 就绪检查 | `http://localhost:8080/health/ready` | | |
 
+系统没有写死的默认密码。`dev-up.sh --demo` 首次运行生成根目录 `.env` 随机密码，平台与演示租户账号均为 `owner`，密码分别见 `.env` 的 `PLATFORM_ADMIN_PASSWORD` / `TENANT_ADMIN_PASSWORD`。生产初始化：`PLATFORM_ADMIN_PASSWORD=<强密码> agiadmin create-platform-admin -account <账号>` 创建平台管理员；`TENANT_ADMIN_PASSWORD=<强密码> agiadmin create-tenant -sn <编码> -name <站名> -admin <账号>` 开租户。普通用户在租户站点自助注册（邮箱或手机号）。
+
 如果本机的 `localhost:5173` 已被其他服务占用，平台入口也可以使用 `http://127.0.0.1:5173/platform`。演示租户仍使用 `http://demo.localhost:5173/tenant`。
 
-也可以在 `http://localhost:5173/tenant` 输入开站时输出的租户 ID。平台工作台可以开站、启停租户及授予生图权限。租户工作台可以管理本站用户、设置站点资料。两端均支持管理员管理、修改本人密码、模型定价和退款联系方式。演示规格每次生成默认供货 3 积分、零售 5 积分，用于调试改价。演示 Worker 会生成 `demo://` 结果用于走通流程，不调用真实模型。
+也可以在 `http://localhost:5173/tenant` 输入开站时输出的租户 ID。平台工作台可以开站、启停租户及授予生图权限。租户工作台可以管理本站用户、设置站点资料。两端均支持管理员管理、修改本人密码、模型定价和退款联系方式。演示规格按实际交付张数计费，默认每张供货 3 积分、零售 5 积分，用于调试改价。演示 Worker 会生成 `demo://` 结果用于走通流程，不调用真实模型。
 
 日常启动用 `./scripts/dev-up.sh`。带 `--demo` 会创建演示账号、开通演示站的生图权限并补齐示例规格。调试时的价格覆盖和联系方式保存在 MySQL 命名卷中。默认端口只监听本机，在根目录 `.env` 可通过 `WEB_PORT`、`API_PORT`、`MYSQL_PORT`、`REDIS_PORT` 调整宿主机端口。
 
@@ -52,13 +55,13 @@ docker compose down                    # 停止调试，保留数据库卷
 
 管理员凭据仅保存在当前页面内存中，刷新后需重新登录。
 
-`src/layout/AdminLayout.vue` 接收菜单、标题和内容插槽。`src/views` 放业务页，平台和租户共用 `src/components/CrudTable.vue`。新业务页在 `src/main.js` 注册路由，在对应建库 SQL 中登记菜单、按钮和初始授权，业务接口校验相应权限键。管理员权限来自按平台或租户作用域隔离的角色与菜单关系，内置负责人和看板查看员角色，角色页可勾选页面和具体操作，管理员页可更换账号的角色。角色授权修改在下一次请求生效。旧版自定义角色升级后，需按职责勾选相应的新操作。看板查看员可查看本入口汇总和修改本人密码。负责人还可管理本入口的数据、账号和设置。
+`src/layout/AdminLayout.vue` 接收菜单、标题和内容插槽。`src/views` 放业务页，平台和租户共用 `src/components/CrudTable.vue`。新业务页在 `src/main.js` 注册路由，在对应建库 SQL 中登记菜单、按钮和初始授权，业务接口校验相应权限键。管理员权限来自按平台或租户作用域隔离的角色与菜单关系，内置负责人和看板查看员角色，角色页可勾选页面和具体操作，管理员页可更换账号的角色。角色授权修改在下一次请求生效。看板查看员可查看本入口汇总和修改本人密码。负责人还可管理本入口的数据、账号和设置。
 
 开发代理通过 `API_TARGET` 指定 Go 地址，默认 `http://127.0.0.1:8080`。生产执行 `npm run build` 后部署 `frontend/dist`，静态资源从 `/assets/` 提供，后台页面及其子路径回退到 `index.html`。`/v1/*` 和 `/t/{id}/v1/*` 转发到 Go 并保留原始 Host 和路径。生产入口使用 HTTPS。
 
 ## 后端接口文档
 
-所有已注册的 HTTP 操作集中在一份 [OpenAPI 3.0.3 契约](backend/docs/openapi.json)。按标签可查看入口、认证、权限键、路径与查询参数、请求体、响应结构和错误码。接口、业务与表约束的待办见[设计评审](docs/database-design-review.md#本次接口与表结构复核)。
+所有已注册的 HTTP 操作集中在一份 [OpenAPI 3.0.3 契约](backend/docs/openapi.json)。按标签可查看入口、认证、权限键、路径与查询参数、请求体、响应结构和错误码。设计口径见[设计锁定清单](docs/design-lock-checklist.md)，表结构见[数据库设计](docs/database.md)；旧设计评审稿已废弃。
 
 在仓库根目录启动独立的 Swagger UI 文档服务，浏览器打开 `http://localhost:8081`。可用 `DOCS_PORT` 调整端口。页面用于浏览契约，示例请求可用自己的 HTTP 客户端发送到开发 API。
 
@@ -82,7 +85,7 @@ go run github.com/getkin/kin-openapi/cmd/validate@v0.133.0 docs/openapi.json
 
 ## 支付模块
 
-业务方可直接导入 `agiadmin/backend/payment`。初始化传入 GORM 连接、网关适配器、HTTPS 回调地址、凭据读取函数，以及可选的实收处理函数。平台商户配置写入 `payment_merchant`，每个可选支付方式在 `payment_merchant_method` 中配置独立的 `payment_key`。比如 `epay-a-alipay` 与 `epay-b-alipay` 可同时启用，调用时精确指定一个。
+业务方可直接导入 `agiadmin/backend/payment`。初始化传入 GORM 连接、网关适配器、HTTPS 回调地址、凭据读取函数，以及可选的实收处理函数。租户自收商户配置写入 `payment_merchant`（`owner_type=tenant`），每个可选支付方式在 `payment_merchant_method` 中配置独立的 `payment_key`。比如 `epay-a-alipay` 与 `epay-b-alipay` 可同时启用，调用时精确指定一个。
 
 | 适配器 | 首版配置 |
 | --- | --- |
@@ -91,7 +94,7 @@ go run github.com/getkin/kin-openapi/cmd/validate@v0.133.0 docs/openapi.json
 
 `ListMethods` 返回本站可用标识。调用方按业务订单生成幂等请求键，调用 `CreatePayment` 取支付单号和收银台 URL。查询用 `GetPayment`。回调入口把 GET 查询或 POST 表单单独解析后传给 `HandleNotify`，处理成功时应答 `success`。充值和会员等模块通过 `OnPaid` 接收实收，按业务订单去重。处理失败可调用 `RetryDelivery` 从实收表重试。支付包的测试可用 `go test ./payment` 运行，数据库集成测试使用下文的独立测试库。
 
-管理端配置页面、应用回调路由、充值与会员权益接入以及真实商户联调仍在待办中。已有本地开发库继续用于旧版演示，支付结构由独立空库验证。
+管理端商业运营页已可配置商户与支付方式，充值、会员、兑换码与分销履约已接入；真实商户下单、回调与查单需在部署环境联调。系统不提供退款功能，退款由客服线下处理并登记财务调整账。
 
 ## 修改和验证
 
@@ -104,4 +107,4 @@ docker run --rm -v "$PWD/backend:/src" -w /src golang:1.25-alpine sh -c 'go test
 go test -p 1 -tags integration -count=1 ./...
 ```
 
-当前已完成平台与租户隔离、用户会话、角色菜单、基础后台管理、模型规格和定价、任务受理、双边积分预占与结算，以及演示 Provider 的端到端流程。数据库已建任务、文件、支付、分销和结款相关表。字典类型可管理，字典值表已建但尚无接口和页面。当前前端交付平台后台、租户后台和 PC/H5 用户端（`/app`）；小程序和手机端暂缓。真实商户、模型密钥、OSS 与域名需在部署环境配置后联调。
+当前已完成平台与租户隔离、用户会话、两级分组角色菜单、商业运营（租户自收、兑换码、分销提现、付费会员、财务调整）、模型网关与按量/按张计价、任务受理与双边积分预占结算、Worker 重试/死信。部门、岗位、公告、字典、代码生成等非核心通用后台已删除。当前前端交付平台后台、租户后台和 PC/H5 用户端（`/app`）；小程序和手机端暂缓。真实商户、模型密钥、OSS 与域名需在部署环境配置后联调。

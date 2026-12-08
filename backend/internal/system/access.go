@@ -37,18 +37,20 @@ func LoadAccess(ctx context.Context, db *gorm.DB, scope Scope, adminType string,
 	var rows []struct {
 		Role       string
 		MenuID     int64
+		ParentID   *int64
 		MenuKey    string
 		Name       string
 		Permission string
 		RoutePath  string
 		MenuType   string
+		Sort       int
 		Visible    bool
 	}
 	access := Access{Items: []MenuItem{}, Permissions: []string{}}
 	if !scope.Valid() || adminID <= 0 {
 		return access, ErrInput
 	}
-	err := db.WithContext(ctx).Raw(`SELECT r.code AS role,m.id AS menu_id,m.menu_key,m.name,m.permission,m.route_path,m.menu_type,m.visible
+	err := db.WithContext(ctx).Raw(`SELECT r.code AS role,m.id AS menu_id,m.parent_id,m.menu_key,m.name,m.permission,m.route_path,m.menu_type,m.sort,m.visible
  FROM sys_admin_role a
  JOIN sys_role r ON r.id=a.role_id AND r.scope_type=a.scope_type AND r.scope_id=a.scope_id AND r.status='active'
  LEFT JOIN sys_role_menu rm ON rm.role_id=r.id
@@ -62,6 +64,10 @@ func LoadAccess(ctx context.Context, db *gorm.DB, scope Scope, adminType string,
 		return access, ErrRoleMissing
 	}
 	seen := map[int64]bool{}
+	var leaves []struct {
+		ID, ParentID int64
+		Item         MenuItem
+	}
 	for _, row := range rows {
 		if !slices.Contains(access.Roles, row.Role) {
 			access.Roles = append(access.Roles, row.Role)
@@ -74,14 +80,58 @@ func LoadAccess(ctx context.Context, db *gorm.DB, scope Scope, adminType string,
 			continue
 		}
 		access.MenuIDs = append(access.MenuIDs, row.MenuID)
+		if row.MenuType == "directory" {
+			continue // directories group pages; they grant no permission
+		}
 		permission := row.Permission
 		if permission == "" {
 			permission = row.MenuKey
 		}
 		access.Permissions = append(access.Permissions, permission)
-		if row.Visible && row.MenuType != "button" {
-			access.Items = append(access.Items, MenuItem{Key: row.MenuKey, Label: row.Name, Path: row.RoutePath})
+		if row.Visible && row.MenuType == "menu" {
+			var parentID int64
+			if row.ParentID != nil {
+				parentID = *row.ParentID
+			}
+			leaves = append(leaves, struct {
+				ID, ParentID int64
+				Item         MenuItem
+			}{row.MenuID, parentID, MenuItem{Key: row.MenuKey, Label: row.Name, Path: row.RoutePath, Sort: row.Sort}})
 		}
+	}
+	// Group granted pages under their directory. The directory is shown
+	// whenever it has a granted child, even if the role was not explicitly
+	// granted the directory itself; empty groups never appear.
+	var dirs []struct {
+		ID      int64
+		MenuKey string
+		Name    string
+		Sort    int
+	}
+	if err := db.WithContext(ctx).Table("sys_menu").
+		Select("id,menu_key,name,sort").
+		Where("scope_type=? AND scope_id=? AND menu_type='directory' AND visible=1 AND status='active'", scope.Type, scope.ID).
+		Order("sort,id").Scan(&dirs).Error; err != nil {
+		return access, err
+	}
+	dirIndex := map[int64]int{}
+	for _, dir := range dirs {
+		dirIndex[dir.ID] = len(access.Items)
+		access.Items = append(access.Items, MenuItem{Key: dir.MenuKey, Label: dir.Name, Sort: dir.Sort, Directory: true})
+	}
+	for _, leaf := range leaves {
+		if idx, ok := dirIndex[leaf.ParentID]; ok {
+			access.Items[idx].Children = append(access.Items[idx].Children, leaf.Item)
+		} else {
+			access.Items = append(access.Items, leaf.Item)
+		}
+	}
+	access.Items = slices.DeleteFunc(access.Items, func(item MenuItem) bool {
+		return item.Directory && len(item.Children) == 0
+	})
+	slices.SortStableFunc(access.Items, func(a, b MenuItem) int { return a.Sort - b.Sort })
+	for i := range access.Items {
+		slices.SortStableFunc(access.Items[i].Children, func(a, b MenuItem) int { return a.Sort - b.Sort })
 	}
 	return access, nil
 }

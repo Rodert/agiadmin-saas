@@ -22,6 +22,7 @@ const definitions = {
   menus: {
     resource: 'system/menus', title: '菜单管理', columns: [
       { prop: 'menu_key', label: '编码', width: 140 }, { prop: 'name', label: '名称', width: 140 },
+      { prop: 'typeLabel', label: '类型', width: 80 }, { prop: 'parentLabel', label: '上级菜单', width: 120 },
       { prop: 'route_path', label: '路由' }, { prop: 'permission', label: '权限标识' }, { prop: 'sort', label: '排序', width: 70 }, { prop: 'statusLabel', label: '状态', width: 80 },
     ], fields: [
       ['menu_key', '编码'], ['name', '名称'], ['route_path', '路由'], ['icon', '图标'], ['permission', '权限标识'],
@@ -111,6 +112,8 @@ function formatRow(row) {
   if (Array.isArray(result.menu_keys)) result.menuLabel = result.menu_keys.map(key => menuOptions.value.find(menu => menu.menu_key === key)?.name || key).join('、')
   result.statusLabel = result.status === 'active' ? '启用' : result.status === 'published' ? '已发布' : result.status === 'draft' ? '草稿' : result.status === 'running' ? '运行中' : result.status === 'paused' ? '已暂停' : '已停用'
   result.successLabel = result.success ? '成功' : '失败'
+  result.typeLabel = { directory: '目录', menu: '页面', button: '按钮' }[result.menu_type] || result.menu_type || ''
+  result.parentLabel = menuOptions.value.find(menu => menu.id === result.parent_id)?.name || '顶级'
   return result
 }
 

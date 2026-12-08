@@ -246,46 +246,92 @@ VALUES
 INSERT INTO `sys_menu` (`scope_type`,`scope_id`,`menu_key`,`name`,`route_path`,`permission`,`sort`,`visible`)
 VALUES
     ('platform',0,'overview','工作台','/platform/overview','overview',10,1),
-    ('platform',0,'tenants','租户管理','/platform/tenants','tenants',20,1),
-    ('platform',0,'channels','模型渠道','/platform/channels','channels',30,1),
-    ('platform',0,'image-prices','模型定价','/platform/image-prices','image-prices',40,1),
-    ('platform',0,'admins','管理员管理','/platform/admins','admins',50,1),
-    ('platform',0,'roles','角色管理','/platform/roles','roles',60,1),
-    ('platform',0,'menus','菜单管理','/platform/menus','menus',70,1),
+    ('platform',0,'tenants','租户管理','/platform/tenants','tenants',21,1),
+    ('platform',0,'channels','模型渠道','/platform/channels','channels',31,1),
+    ('platform',0,'image-prices','模型定价','/platform/image-prices','image-prices',32,1),
+    ('platform',0,'admins','管理员管理','/platform/admins','admins',41,1),
+    ('platform',0,'roles','角色管理','/platform/roles','roles',42,1),
+    ('platform',0,'menus','菜单管理','/platform/menus','menus',43,1),
     ('platform',0,'departments','部门管理','/platform/departments','departments',80,1),
     ('platform',0,'posts','岗位管理','/platform/posts','posts',90,1),
     ('platform',0,'dicts','字典管理','/platform/dicts','dicts',100,1),
-    ('platform',0,'configs','参数设置','/platform/configs','configs',110,1),
+    ('platform',0,'configs','参数设置','/platform/configs','configs',51,1),
     ('platform',0,'notices','通知公告','/platform/notices','notices',120,1),
-    ('platform',0,'operation-logs','操作日志','/platform/operation-logs','operation-logs',130,1),
-    ('platform',0,'login-logs','登录日志','/platform/login-logs','login-logs',140,1),
-    ('platform',0,'online-users','在线用户','/platform/online-users','online-users',150,1),
+    ('platform',0,'operation-logs','操作日志','/platform/operation-logs','operation-logs',61,1),
+    ('platform',0,'login-logs','登录日志','/platform/login-logs','login-logs',62,1),
+    ('platform',0,'online-users','在线用户','/platform/online-users','online-users',63,1),
     ('platform',0,'jobs','定时任务','/platform/jobs','jobs',160,1),
     ('platform',0,'codegen','代码生成','/platform/codegen','codegen',170,1),
-    ('platform',0,'monitor','系统监控','/platform/monitor','monitor',180,1),
-    ('platform',0,'refund-contact','退款联系方式','/platform/refund-contact','refund-contact',190,1),
-    ('platform',0,'security','账号安全','/platform/security','security',200,1),
+    ('platform',0,'monitor','系统监控','/platform/monitor','monitor',64,1),
+    ('platform',0,'refund-contact','退款联系方式','/platform/refund-contact','refund-contact',52,1),
+    ('platform',0,'security','账号安全','/platform/security','security',70,1),
     ('tenant',0,'overview','工作台','/tenant/overview','overview',10,1),
-    ('tenant',0,'users','用户管理','/tenant/users','users',20,1),
-    ('tenant',0,'site-settings','站点设置','/tenant/site-settings','site-settings',30,1),
-    ('tenant',0,'image-prices','模型定价','/tenant/image-prices','image-prices',40,1),
-    ('tenant',0,'image-settings','生图设置','/tenant/image-settings','image-settings',50,1),
-    ('tenant',0,'admins','管理员管理','/tenant/admins','admins',60,1),
-    ('tenant',0,'roles','角色管理','/tenant/roles','roles',70,1),
-    ('tenant',0,'menus','菜单管理','/tenant/menus','menus',80,1),
+    ('tenant',0,'users','用户管理','/tenant/users','users',21,1),
+    ('tenant',0,'site-settings','站点设置','/tenant/site-settings','site-settings',22,1),
+    ('tenant',0,'image-prices','模型定价','/tenant/image-prices','image-prices',31,1),
+    ('tenant',0,'image-settings','生图设置','/tenant/image-settings','image-settings',32,1),
+    ('tenant',0,'admins','管理员管理','/tenant/admins','admins',41,1),
+    ('tenant',0,'roles','角色管理','/tenant/roles','roles',42,1),
+    ('tenant',0,'menus','菜单管理','/tenant/menus','menus',43,1),
     ('tenant',0,'departments','部门管理','/tenant/departments','departments',90,1),
     ('tenant',0,'posts','岗位管理','/tenant/posts','posts',100,1),
     ('tenant',0,'dicts','字典管理','/tenant/dicts','dicts',110,1),
-    ('tenant',0,'configs','参数设置','/tenant/configs','configs',120,1),
+    ('tenant',0,'configs','参数设置','/tenant/configs','configs',51,1),
     ('tenant',0,'notices','通知公告','/tenant/notices','notices',130,1),
-    ('tenant',0,'operation-logs','操作日志','/tenant/operation-logs','operation-logs',140,1),
-    ('tenant',0,'login-logs','登录日志','/tenant/login-logs','login-logs',150,1),
-    ('tenant',0,'online-users','在线用户','/tenant/online-users','online-users',160,1),
+    ('tenant',0,'operation-logs','操作日志','/tenant/operation-logs','operation-logs',61,1),
+    ('tenant',0,'login-logs','登录日志','/tenant/login-logs','login-logs',62,1),
+    ('tenant',0,'online-users','在线用户','/tenant/online-users','online-users',63,1),
     ('tenant',0,'jobs','定时任务','/tenant/jobs','jobs',170,1),
     ('tenant',0,'codegen','代码生成','/tenant/codegen','codegen',180,1),
-    ('tenant',0,'monitor','系统监控','/tenant/monitor','monitor',190,1),
-    ('tenant',0,'refund-contact','退款联系方式','/tenant/refund-contact','refund-contact',200,1),
-    ('tenant',0,'security','账号安全','/tenant/security','security',210,1);
+    ('tenant',0,'monitor','系统监控','/tenant/monitor','monitor',64,1),
+    ('tenant',0,'refund-contact','退款联系方式','/tenant/refund-contact','refund-contact',52,1),
+    ('tenant',0,'security','账号安全','/tenant/security','security',70,1);
+
+-- Sidebar groups: directories only group pages and grant no permission.
+INSERT INTO `sys_menu` (`scope_type`,`scope_id`,`menu_key`,`name`,`route_path`,`permission`,`menu_type`,`sort`,`visible`)
+VALUES
+    ('platform',0,'dir-business','租户与商业','','','directory',20,1),
+    ('platform',0,'dir-model','模型服务','','','directory',30,1),
+    ('platform',0,'dir-access','权限管理','','','directory',40,1),
+    ('platform',0,'dir-settings','系统设置','','','directory',50,1),
+    ('platform',0,'dir-logs','日志监控','','','directory',60,1),
+    ('tenant',0,'dir-site','站点运营','','','directory',20,1),
+    ('tenant',0,'dir-model','模型服务','','','directory',30,1),
+    ('tenant',0,'dir-access','权限管理','','','directory',40,1),
+    ('tenant',0,'dir-settings','系统设置','','','directory',50,1),
+    ('tenant',0,'dir-logs','日志监控','','','directory',60,1);
+
+UPDATE `sys_menu` m
+JOIN (
+    SELECT 'platform' AS scope_type,'tenants' AS menu_key,'dir-business' AS parent_key
+    UNION ALL SELECT 'platform','channels','dir-model'
+    UNION ALL SELECT 'platform','image-prices','dir-model'
+    UNION ALL SELECT 'platform','admins','dir-access'
+    UNION ALL SELECT 'platform','roles','dir-access'
+    UNION ALL SELECT 'platform','menus','dir-access'
+    UNION ALL SELECT 'platform','configs','dir-settings'
+    UNION ALL SELECT 'platform','refund-contact','dir-settings'
+    UNION ALL SELECT 'platform','operation-logs','dir-logs'
+    UNION ALL SELECT 'platform','login-logs','dir-logs'
+    UNION ALL SELECT 'platform','online-users','dir-logs'
+    UNION ALL SELECT 'platform','monitor','dir-logs'
+    UNION ALL SELECT 'tenant','users','dir-site'
+    UNION ALL SELECT 'tenant','site-settings','dir-site'
+    UNION ALL SELECT 'tenant','image-prices','dir-model'
+    UNION ALL SELECT 'tenant','image-settings','dir-model'
+    UNION ALL SELECT 'tenant','admins','dir-access'
+    UNION ALL SELECT 'tenant','roles','dir-access'
+    UNION ALL SELECT 'tenant','menus','dir-access'
+    UNION ALL SELECT 'tenant','configs','dir-settings'
+    UNION ALL SELECT 'tenant','refund-contact','dir-settings'
+    UNION ALL SELECT 'tenant','operation-logs','dir-logs'
+    UNION ALL SELECT 'tenant','login-logs','dir-logs'
+    UNION ALL SELECT 'tenant','online-users','dir-logs'
+    UNION ALL SELECT 'tenant','monitor','dir-logs'
+) map ON map.scope_type=m.scope_type AND map.menu_key=m.menu_key
+JOIN `sys_menu` d ON d.scope_type=m.scope_type AND d.scope_id=m.scope_id AND d.menu_key=map.parent_key
+SET m.parent_id=d.id
+WHERE m.scope_id=0;
 
 INSERT INTO `sys_role_menu` (`role_id`,`menu_id`)
 SELECT r.id,m.id FROM `sys_role` r JOIN `sys_menu` m ON r.scope_type=m.scope_type AND r.scope_id=m.scope_id

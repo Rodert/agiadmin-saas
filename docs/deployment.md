@@ -11,6 +11,13 @@
 - 支付商户 `credential_ref` 指向的环境变量名，值为 JSON：`{"secret":"...","private_key":"...","provider_public_key":"..."}`；微信需在 JSON 中提供 APIv3 密钥与商户私钥等字段（见微信适配器说明）。
 - `PAYMENT_NOTIFY_URL` 必须是公网 HTTPS 回调地址。
 
+## 初始账号
+系统没有写死的默认密码。迁移后用环境变量注入密码初始化：
+- `PLATFORM_ADMIN_PASSWORD=<强密码> agiadmin create-platform-admin -account <账号>` 创建平台管理员（负责人角色）。
+- `TENANT_ADMIN_PASSWORD=<强密码> agiadmin create-tenant -sn <编码> -name <站名> -admin <账号>` 开通租户及其管理员；也可在平台后台手动开站。
+- 普通用户在租户站点自助注册（邮箱或手机号），无需预置。
+本地演示 `./scripts/dev-up.sh --demo` 首次生成根目录 `.env` 随机密码，平台/演示租户账号均为 `owner`，密码见 `.env` 的 `PLATFORM_ADMIN_PASSWORD` / `TENANT_ADMIN_PASSWORD`。
+
 ## 上线顺序
 1. 备份数据库；在独立空库执行 `agiadmin migrate` 验证迁移可重建。
 2. 部署 API 与 Worker，检查 `/health/ready`。

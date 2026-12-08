@@ -110,6 +110,9 @@ func TestCustomAdminRoleIsTenantScopedAndEnforced(t *testing.T) {
 	if menuA["points-adjust"].ParentID != menuA["users"].ID || menuA["users"].ID == "" || menuA["users"].ID == menuB["users"].ID {
 		t.Fatal("tenant menu hierarchy was not copied locally")
 	}
+	if menuA["users"].ParentID != menuA["dir-site"].ID || menuA["dir-site"].ID == "" || menuA["dir-site"].ID == menuB["dir-site"].ID {
+		t.Fatal("tenant menu groups were not copied locally")
+	}
 	call("POST", hostA, "/v1/admin/system/menus", fmt.Sprintf(`{"menu_key":"extra","name":"Extra","parent_id":"%s"}`, menuB["users"].ID), "owner", 400)
 	call("POST", hostA, "/v1/admin/system/menus", fmt.Sprintf(`{"menu_key":"extra","name":"Extra","parent_id":"%s"}`, menuA["users"].ID), "owner", 204)
 	call("PUT", hostB, path, roleBody("users"), "owner", 404)
@@ -122,11 +125,17 @@ func TestCustomAdminRoleIsTenantScopedAndEnforced(t *testing.T) {
 	call("POST", hostA, "/v1/admin/refund-records", `{}`, "limited", 404) // no system refund route
 	call("PUT", hostA, path, roleBody("users", "points-adjust", "admins-assign"), "owner", 204)
 	var nav struct {
-		Items       []struct{ Key string }
+		Items []struct {
+			Key      string
+			Children []struct{ Key string }
+		}
 		Permissions []string
 	}
 	must(t, json.Unmarshal(call("GET", hostA, "/v1/admin/tenant/menu", "", "limited", 200), &nav))
-	if len(nav.Items) != 1 || nav.Items[0].Key != "users" || !slices.Contains(nav.Permissions, "points-adjust") {
+	// users sits under the 站点运营 group; groups without granted pages stay hidden.
+	if len(nav.Items) != 1 || nav.Items[0].Key != "dir-site" || len(nav.Items[0].Children) != 1 ||
+		nav.Items[0].Children[0].Key != "users" || !slices.Contains(nav.Permissions, "points-adjust") ||
+		slices.Contains(nav.Permissions, "dir-site") {
 		t.Fatalf("navigation or actions wrong: %+v", nav)
 	}
 	call("POST", hostA, "/v1/admin/admins", `{"account":"new-owner","password":"integration-owner","role":"owner"}`, "limited", 403)

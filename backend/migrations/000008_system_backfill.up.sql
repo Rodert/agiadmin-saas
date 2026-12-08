@@ -10,6 +10,12 @@ SELECT 'tenant',t.id,NULL,m.menu_key,m.name,m.route_path,m.icon,m.permission,m.m
 FROM tenant t
 JOIN sys_menu m ON m.scope_type='tenant' AND m.scope_id=0;
 
+UPDATE sys_menu dest
+ JOIN sys_menu src ON src.scope_type='tenant' AND src.scope_id=0 AND src.menu_key=dest.menu_key
+ JOIN sys_menu parent ON parent.id=src.parent_id AND parent.scope_type=src.scope_type AND parent.scope_id=src.scope_id
+ JOIN sys_menu dest_parent ON dest_parent.scope_type=dest.scope_type AND dest_parent.scope_id=dest.scope_id AND dest_parent.menu_key=parent.menu_key
+ SET dest.parent_id=dest_parent.id WHERE dest.scope_type='tenant' AND dest.scope_id>0;
+
 INSERT IGNORE INTO sys_role_menu (role_id,menu_id)
 SELECT nr.id,nm.id
 FROM sys_role old_r

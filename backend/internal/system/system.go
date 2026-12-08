@@ -41,11 +41,15 @@ func (s Scope) Valid() bool {
 	return (s.Type == "platform" && s.ID == 0) || (s.Type == "tenant" && s.ID > 0)
 }
 
+// MenuItem is one sidebar entry. Directory entries carry Children and have
+// no route of their own; leaf entries are pages.
 type MenuItem struct {
-	Key   string `json:"key"`
-	Label string `json:"label"`
-	Path  string `json:"path"`
-	Sort  int    `json:"-"`
+	Key       string     `json:"key"`
+	Label     string     `json:"label"`
+	Path      string     `json:"path"`
+	Sort      int        `json:"-"`
+	Children  []MenuItem `json:"children,omitempty"`
+	Directory bool       `json:"-"`
 }
 
 type Role struct {

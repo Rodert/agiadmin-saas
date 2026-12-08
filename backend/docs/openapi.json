@@ -7520,20 +7520,9 @@
           },
           "items": {
             "type": "array",
+            "description": "两级分组菜单：工作台与账号安全在顶层，其余页面按分组目录归类；无授权页面的分组不返回。",
             "items": {
-              "type": "object",
-              "properties": {
-                "key": {
-                  "type": "string"
-                },
-                "label": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "key",
-                "label"
-              ]
+              "$ref": "#/components/schemas/NavigationItem"
             }
           }
         },
@@ -7962,6 +7951,28 @@
             "format": "int64"
           }
         }
+      },
+      "NavigationItem": {
+        "type": "object",
+        "description": "侧边栏条目。带 children 的是分组目录（无自身路由），否则是页面。",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NavigationItem"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ]
       }
     }
   }

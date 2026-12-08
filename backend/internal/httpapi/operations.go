@@ -153,25 +153,11 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 				return
 			}
 			if !granted {
-				filtered := items[:0]
-				for _, item := range items {
-					if !isImagePermission(item.Key) {
-						filtered = append(filtered, item)
-					}
-				}
-				items = filtered
+				items = filterMenuItems(items, func(key string) bool { return !isImagePermission(key) })
 				permissions = slices.DeleteFunc(permissions, isImagePermission)
 			}
 		}
-		type menuResponse struct {
-			Key   string `json:"key"`
-			Label string `json:"label"`
-		}
-		result := make([]menuResponse, 0, len(items))
-		for _, item := range items {
-			result = append(result, menuResponse{Key: item.Key, Label: item.Label})
-		}
-		reply(w, 200, map[string]any{"scope": area, "role": actor.Access.Roles[0], "items": result, "permissions": permissions})
+		reply(w, 200, map[string]any{"scope": area, "role": actor.Access.Roles[0], "items": menuTree(items), "permissions": permissions})
 	}))
 	if platform {
 		mux.HandleFunc("GET /v1/admin/channels", protect("channels", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
@@ -418,6 +404,41 @@ func (s *server) imagePrices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	reply(w, 403, map[string]string{"error": "image_access_required"})
+}
+
+// filterMenuItems drops leaf pages rejected by keep and any group left empty.
+func filterMenuItems(items []system.MenuItem, keep func(string) bool) []system.MenuItem {
+	result := make([]system.MenuItem, 0, len(items))
+	for _, item := range items {
+		if len(item.Children) > 0 {
+			item.Children = filterMenuItems(item.Children, keep)
+			if len(item.Children) == 0 {
+				continue
+			}
+		} else if !keep(item.Key) {
+			continue
+		}
+		result = append(result, item)
+	}
+	return result
+}
+
+type menuResponse struct {
+	Key      string         `json:"key"`
+	Label    string         `json:"label"`
+	Children []menuResponse `json:"children,omitempty"`
+}
+
+func menuTree(items []system.MenuItem) []menuResponse {
+	result := make([]menuResponse, 0, len(items))
+	for _, item := range items {
+		entry := menuResponse{Key: item.Key, Label: item.Label}
+		if len(item.Children) > 0 {
+			entry.Children = menuTree(item.Children)
+		}
+		result = append(result, entry)
+	}
+	return result
 }
 
 func isImagePermission(key string) bool {

@@ -11,7 +11,7 @@ const recent = ref([])
 const busy = ref(false)
 const error = ref('')
 const directory = computed(() => platform.value ? 'tenants' : 'users')
-const canList = computed(() => session.value?.items.some(i => i.key === directory.value))
+const canList = computed(() => (session.value?.items || []).some(i => i.key === directory.value || i.children?.some(c => c.key === directory.value)))
 const metrics = computed(() => [
   ...(platform.value ? [['租户总数', counts.value.tenants]] : []),
   [platform.value ? '平台用户' : '本站用户', counts.value.users],

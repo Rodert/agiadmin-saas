@@ -16,11 +16,12 @@ const busy = ref(false)
 const error = ref('')
 const supported = ['platform', 'tenant'].includes(entry)
 const areaName = entry === 'platform' ? '平台后台' : '租户后台'
-const selected = computed(() => session.value?.items.find(item => route.path === base + '/' + item.key))
+const flatItems = computed(() => (session.value?.items || []).flatMap(item => item.children?.length ? item.children : [item]))
+const selected = computed(() => flatItems.value.find(item => route.path === base + '/' + item.key))
 
 watch([session, () => route.path], () => {
   if (session.value && [base, base + '/'].includes(route.path)) {
-    const first = session.value.items[0]
+    const first = flatItems.value[0]
     if (first) router.replace(base + '/' + first.key)
   }
 })
