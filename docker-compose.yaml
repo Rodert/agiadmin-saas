@@ -10,25 +10,12 @@ services:
     - 127.0.0.1:${MYSQL_PORT:-3306}:3306
     volumes:
     - mysql_data:/var/lib/mysql
-    healthcheck:
-      test:
-      - CMD-SHELL
-      - mysqladmin ping -h 127.0.0.1 --silent
-      interval: 3s
-      timeout: 3s
-      retries: 40
+    restart: unless-stopped
   redis:
     image: redis:7
     ports:
     - 127.0.0.1:${REDIS_PORT:-6379}:6379
-    healthcheck:
-      test:
-      - CMD
-      - redis-cli
-      - ping
-      interval: 3s
-      timeout: 3s
-      retries: 20
+    restart: unless-stopped
   migrate:
     image: ghcr.io/rodert/agiadmin-saas-backend:${IMAGE_TAG:-latest}
     build: ./backend
@@ -40,8 +27,8 @@ services:
       MYSQL_USER: agiadmin
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-agiadmin}
     depends_on:
-      mysql:
-        condition: service_healthy
+    - mysql
+    restart: on-failure
   init:
     image: ghcr.io/rodert/agiadmin-saas-backend:${IMAGE_TAG:-latest}
     build: ./backend
@@ -54,8 +41,8 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-agiadmin}
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-admin123456}
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+    - migrate
+    restart: on-failure
   api:
     image: ghcr.io/rodert/agiadmin-saas-backend:${IMAGE_TAG:-latest}
     build: ./backend
@@ -73,21 +60,9 @@ services:
     ports:
     - 127.0.0.1:${API_PORT:-8080}:8080
     depends_on:
-      init:
-        condition: service_completed_successfully
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test:
-      - CMD
-      - wget
-      - -q
-      - -O
-      - /dev/null
-      - http://127.0.0.1:8080/health/ready
-      interval: 5s
-      timeout: 3s
-      retries: 12
+    - init
+    - redis
+    restart: unless-stopped
   worker:
     image: ghcr.io/rodert/agiadmin-saas-backend:${IMAGE_TAG:-latest}
     build: ./backend
@@ -95,8 +70,7 @@ services:
     - worker
     environment: *id001
     depends_on:
-      init:
-        condition: service_completed_successfully
+    - init
     restart: unless-stopped
   frontend:
     image: ghcr.io/rodert/agiadmin-saas-frontend:${IMAGE_TAG:-latest}
@@ -109,28 +83,6 @@ services:
     - ./frontend/vite.config.js:/app/vite.config.js:ro
     ports:
     - 127.0.0.1:${WEB_PORT:-5173}:5173
-    healthcheck:
-      test:
-      - CMD
-      - wget
-      - -q
-      - -O
-      - /dev/null
-      - http://127.0.0.1:5173/platform
-      interval: 5s
-      timeout: 3s
-      retries: 12
-  api-docs:
-    image: swaggerapi/swagger-ui:v5.17.14
-    profiles:
-    - docs
-    environment:
-      URL: /openapi.json
-      SUPPORTED_SUBMIT_METHODS: '[]'
-      VALIDATOR_URL: none
-    volumes:
-    - ./backend/docs/openapi.json:/usr/share/nginx/html/openapi.json:ro
-    ports:
-    - 127.0.0.1:${DOCS_PORT:-8081}:8080
+    restart: unless-stopped
 volumes:
   mysql_data: null

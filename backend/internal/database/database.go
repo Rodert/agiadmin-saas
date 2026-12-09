@@ -23,11 +23,22 @@ func Connect(ctx context.Context, cfg *driver.Config) (*sql.DB, error) {
 	pool.SetMaxOpenConns(20)
 	pool.SetMaxIdleConns(5)
 	pool.SetConnMaxLifetime(5 * time.Minute)
-	if err = pool.PingContext(ctx); err != nil {
-		pool.Close()
-		return nil, err
+	// 数据库可能比应用晚就绪（新老 Docker Compose 都不保证启动顺序），简单重试兜底。
+	for attempt := 0; ; attempt++ {
+		if err = pool.PingContext(ctx); err == nil {
+			return pool, nil
+		}
+		if attempt >= 60 {
+			pool.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			pool.Close()
+			return nil, ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
 	}
-	return pool, nil
 }
 
 func ORM(pool *sql.DB, logOutput io.Writer) (*gorm.DB, error) {
