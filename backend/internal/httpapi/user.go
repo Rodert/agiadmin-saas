@@ -73,9 +73,8 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	if err == nil && c.InviteCode != "" {
 		var inviter int64
 		_ = s.db.WithContext(r.Context()).Raw(`SELECT user_id FROM distribution_relation WHERE tenant_id=? AND invite_code=?`, site(r).ID, c.InviteCode).Scan(&inviter).Error
-		code := "u" + fmt.Sprint(u.ID) + "-" + randNo("inv")[4:12]
 		if inviter > 0 && inviter != u.ID {
-			_ = s.db.WithContext(r.Context()).Exec(`INSERT INTO distribution_relation (tenant_id,user_id,inviter_user_id,invite_code,bound_at) VALUES (?,?,?,?,UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE inviter_user_id=VALUES(inviter_user_id),bound_at=VALUES(bound_at)`, site(r).ID, u.ID, inviter, code).Error
+			_ = s.ensureInviteRelation(r.Context(), site(r).ID, u.ID, inviter, true)
 		}
 	}
 	if err != nil {
@@ -89,12 +88,12 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	raw, err := identity.Login(r.Context(), s.db, s.cfg.TokenKey, site(r).ID, c.Account, c.Password)
+	raw, expiresAt, err := identity.Login(r.Context(), s.db, s.cfg.TokenKey, site(r).ID, c.Account, c.Password, clientInfo(r))
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	reply(w, 200, map[string]string{"token": raw})
+	reply(w, 200, map[string]any{"token": raw, "expires_at": expiresAt})
 }
 
 func (s *server) current(r *http.Request) (identity.User, string, error) {
@@ -125,6 +124,29 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 		err = identity.Logout(r.Context(), s.db, user, raw)
 	}
 	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
+	user, _, err := s.current(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	var body struct {
+		CurrentPassword string `json:"current_password"`
+		Password        string `json:"password"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&body) != nil {
+		s.fail(w, r, identity.ErrInput)
+		return
+	}
+	if err := identity.ChangeUserPassword(r.Context(), s.db, user.TenantID, user.ID, body.CurrentPassword, body.Password); err != nil {
 		s.fail(w, r, err)
 		return
 	}

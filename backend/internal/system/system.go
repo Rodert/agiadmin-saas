@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"time"
 
@@ -123,18 +124,85 @@ type LoginLog struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
+// OnlineUser is one live login session (one row per device/browser).
 type OnlineUser struct {
-	SessionID int64     `json:"session_id,string"`
-	TenantID  int64     `json:"tenant_id,string"`
-	UserID    int64     `json:"user_id,string"`
-	Account   string    `json:"account"`
-	ExpiresAt time.Time `json:"expires_at"`
-	CreatedAt time.Time `json:"created_at"`
+	SessionID     int64     `json:"session_id,string"`
+	TenantID      int64     `json:"tenant_id,string"`
+	TenantName    string    `json:"tenant_name"`
+	PrincipalType string    `json:"principal_type"`
+	PrincipalID   int64     `json:"principal_id,string"`
+	Account       string    `json:"account"`
+	Device        string    `json:"device" gorm:"-"`
+	IP            string    `json:"ip"`
+	UserAgent     string    `json:"user_agent"`
+	ExpiresAt     time.Time `json:"expires_at"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// DeviceLabel parses a User-Agent into a short "OS Browser" label such as
+// "Windows Chrome", "iPhone Safari" or "Android 微信".
+func DeviceLabel(ua string) string {
+	if strings.TrimSpace(ua) == "" {
+		return "未知设备"
+	}
+	osName := "未知设备"
+	switch {
+	case strings.Contains(ua, "iPhone"):
+		osName = "iPhone"
+	case strings.Contains(ua, "iPad"):
+		osName = "iPad"
+	case strings.Contains(ua, "Android"):
+		osName = "Android"
+	case strings.Contains(ua, "Windows"):
+		osName = "Windows"
+	case strings.Contains(ua, "Macintosh") || strings.Contains(ua, "Mac OS"):
+		osName = "macOS"
+	case strings.Contains(ua, "Linux"):
+		osName = "Linux"
+	}
+	browser := "浏览器"
+	switch {
+	case strings.Contains(ua, "MicroMessenger"):
+		browser = "微信"
+	case strings.Contains(ua, "AlipayClient"):
+		browser = "支付宝"
+	case strings.Contains(ua, "DingTalk"):
+		browser = "钉钉"
+	case strings.Contains(ua, "Edg/") || strings.Contains(ua, "Edge/"):
+		browser = "Edge"
+	case strings.Contains(ua, "OPR/") || strings.Contains(ua, "Opera"):
+		browser = "Opera"
+	case strings.Contains(ua, "SamsungBrowser"):
+		browser = "Samsung 浏览器"
+	case strings.Contains(ua, "QQBrowser"):
+		browser = "QQ 浏览器"
+	case strings.Contains(ua, "Firefox") || strings.Contains(ua, "FxiOS"):
+		browser = "Firefox"
+	case strings.Contains(ua, "CriOS") || strings.Contains(ua, "Chrome"):
+		browser = "Chrome"
+	case strings.Contains(ua, "MSIE") || strings.Contains(ua, "Trident"):
+		browser = "IE"
+	case strings.Contains(ua, "Safari"):
+		browser = "Safari"
+	}
+	return osName + " " + browser
 }
 
 type Page[T any] struct {
-	Items []T   `json:"items"`
-	Total int64 `json:"total"`
+	Items    []T   `json:"items"`
+	Total    int64 `json:"total"`
+	Page     int   `json:"page"`
+	PageSize int   `json:"page_size"`
+}
+
+const DefaultPageSize = 20
+const MaxPageSize = 200
+
+func normalizePageSize(size int) int {
+	if size < 1 || size > MaxPageSize {
+		return DefaultPageSize
+	}
+	return size
 }
 
 func scopeQuery(db *gorm.DB, table string, scope Scope) *gorm.DB {
@@ -148,15 +216,16 @@ func normalizeStatus(status string) string {
 	return "active"
 }
 
-func page[T any](query *gorm.DB, columns, order string, number int) (Page[T], error) {
+func page[T any](query *gorm.DB, columns, order string, number, size int) (Page[T], error) {
 	if number < 1 {
 		number = 1
 	}
-	result := Page[T]{Items: []T{}}
+	size = normalizePageSize(size)
+	result := Page[T]{Items: []T{}, Page: number, PageSize: size}
 	if err := query.Count(&result.Total).Error; err != nil {
 		return result, err
 	}
-	if err := query.Select(columns).Order(order).Offset((number - 1) * 20).Limit(20).Scan(&result.Items).Error; err != nil {
+	if err := query.Select(columns).Order(order).Offset((number - 1) * size).Limit(size).Scan(&result.Items).Error; err != nil {
 		return result, err
 	}
 	return result, nil
@@ -211,36 +280,50 @@ func RecordLogin(ctx context.Context, db *gorm.DB, scope Scope, principalType st
 	return db.WithContext(ctx).Exec(`INSERT INTO sys_login_log (scope_type,scope_id,principal_type,principal_id,account,ip,user_agent,success,message) VALUES (?,?,?,?,?,?,?,?,?)`, scope.Type, scope.ID, principalType, principalID, account, ip, userAgent, success, message).Error
 }
 
-func ListOperationLogs(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[OperationLog], error) {
+func ListOperationLogs(ctx context.Context, db *gorm.DB, scope Scope, search string, number, size int) (Page[OperationLog], error) {
 	q := scopeQuery(db.WithContext(ctx), "sys_operation_log", scope)
 	if search != "" {
 		q = q.Where("account LIKE ? OR path LIKE ? OR module LIKE ?", "%"+search+"%", "%"+search+"%", "%"+search+"%")
 	}
-	return page[OperationLog](q, "id,principal_type,principal_id,account,module,action,method,path,status_code,duration_ms,success,message,created_at", "id DESC", number)
+	return page[OperationLog](q, "id,principal_type,principal_id,account,module,action,method,path,status_code,duration_ms,success,message,created_at", "id DESC", number, size)
 }
 
-func ListLoginLogs(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[LoginLog], error) {
+func ListLoginLogs(ctx context.Context, db *gorm.DB, scope Scope, search string, number, size int) (Page[LoginLog], error) {
 	q := scopeQuery(db.WithContext(ctx), "sys_login_log", scope)
 	if search != "" {
 		q = q.Where("account LIKE ? OR ip LIKE ?", "%"+search+"%", "%"+search+"%")
 	}
-	return page[LoginLog](q, "id,principal_type,principal_id,account,ip,user_agent,success,message,created_at", "id DESC", number)
+	return page[LoginLog](q, "id,principal_type,principal_id,account,ip,user_agent,success,message,created_at", "id DESC", number, size)
 }
 
-func ListOnlineUsers(ctx context.Context, db *gorm.DB, scope Scope, number int) (Page[OnlineUser], error) {
-	q := db.WithContext(ctx).Table("auth_session s").Joins("JOIN user u ON u.tenant_id=s.tenant_id AND u.id=s.principal_id").
-		Where("s.principal_type='user' AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6)")
+// ListOnlineUsers lists live sessions of every identity type. The platform
+// scope sees platform admins, all tenant admins and all users; a tenant
+// scope sees only its own tenant admins and users.
+func ListOnlineUsers(ctx context.Context, db *gorm.DB, scope Scope, number, size int) (Page[OnlineUser], error) {
+	q := db.WithContext(ctx).Table("auth_session s").
+		Joins("LEFT JOIN platform_admin pa ON s.principal_type='platform_admin' AND pa.id=s.principal_id").
+		Joins("LEFT JOIN tenant_admin ta ON s.principal_type='tenant_admin' AND ta.tenant_id=s.tenant_id AND ta.id=s.principal_id").
+		Joins("LEFT JOIN user u ON s.principal_type='user' AND u.tenant_id=s.tenant_id AND u.id=s.principal_id").
+		Joins("LEFT JOIN tenant t ON t.id=s.tenant_id").
+		Where("s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6)")
 	if scope.Type == "tenant" {
 		q = q.Where("s.tenant_id=?", scope.ID)
 	}
-	return page[OnlineUser](q, "s.id AS session_id,s.tenant_id,s.principal_id AS user_id,u.account,s.expires_at,s.created_at", "s.id DESC", number)
+	result, err := page[OnlineUser](q, "s.id AS session_id,COALESCE(s.tenant_id,0) AS tenant_id,COALESCE(t.name,'') AS tenant_name,s.principal_type,s.principal_id,COALESCE(pa.account,ta.account,u.account,'') AS account,s.ip,s.user_agent,s.expires_at,s.created_at", "s.id DESC", number, size)
+	if err != nil {
+		return result, err
+	}
+	for i := range result.Items {
+		result.Items[i].Device = DeviceLabel(result.Items[i].UserAgent)
+	}
+	return result, nil
 }
 
 func RevokeOnlineSession(ctx context.Context, db *gorm.DB, scope Scope, sessionID int64) error {
 	if sessionID <= 0 || !scope.Valid() {
 		return ErrInput
 	}
-	q := db.WithContext(ctx).Table("auth_session").Where("id=? AND principal_type='user' AND revoked_at IS NULL", sessionID)
+	q := db.WithContext(ctx).Table("auth_session").Where("id=? AND revoked_at IS NULL", sessionID)
 	if scope.Type == "tenant" {
 		q = q.Where("tenant_id=?", scope.ID)
 	}

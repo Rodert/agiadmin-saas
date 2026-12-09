@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
 import CrudTable from '../components/CrudTable.vue'
+import PageSizeSelect from '../components/PageSizeSelect.vue'
 import { can, domainStatusLabel, management, session } from '../admin'
 
 const props = defineProps({ kind: { type: String, required: true }, scope: String })
@@ -19,6 +20,7 @@ const columns = [
 const query = ref('')
 const search = ref('')
 const page = ref(1)
+const pageSize = ref(20)
 const total = ref(0)
 const rows = ref([])
 const busy = ref(false)
@@ -40,7 +42,7 @@ async function load() {
   busy.value = true
   error.value = ''
   try {
-    const params = new URLSearchParams({ q: search.value, page: String(page.value) })
+    const params = new URLSearchParams({ q: search.value, page: String(page.value), page_size: String(pageSize.value) })
     const data = await management(props.kind + '?' + params)
     total.value = data.total
     rows.value = data.items.map(row => ({
@@ -125,8 +127,9 @@ onMounted(async () => { await loadRoles(); await load() })
     </CrudTable>
     <div class="pagination">
       <span>共 {{ total }} 条 · 第 {{ page }} 页</span>
+      <PageSizeSelect v-model="pageSize" :disabled="busy" @change="page = 1; load()" />
       <ElButton :disabled="busy || page <= 1" @click="page--; load()">上一页</ElButton>
-      <ElButton :disabled="busy || page * 20 >= total" @click="page++; load()">下一页</ElButton>
+      <ElButton :disabled="busy || page * pageSize >= total" @click="page++; load()">下一页</ElButton>
     </div>
   </section>
   <ElDialog :model-value="!!modal" :title="verb" width="min(440px, 92vw)" :close-on-click-modal="!saving" :show-close="!saving" :close-on-press-escape="!saving" @update:model-value="value => { if (!value) modal = '' }" @closed="draft.password = ''">

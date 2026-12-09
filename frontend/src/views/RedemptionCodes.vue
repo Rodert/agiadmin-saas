@@ -3,15 +3,17 @@ import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
 import { asList, management } from '../admin'
 import TenantSelect from '../components/TenantSelect.vue'
+import PageSizeSelect from '../components/PageSizeSelect.vue'
 
 // 兑换码单独管理: platform console sees every tenant's codes and who
-// redeemed them; tenant scope sees only its own. Codes are stored hashed,
-// so the list shows the masked hint; plaintext is shown once at generation.
+// redeemed them; tenant scope sees only its own. Unused codes show the
+// full code for copying; redeemed/void codes show only the masked hint.
 const props = defineProps({ scope: String })
 const platform = computed(() => props.scope === 'platform')
 const rows = ref([])
 const total = ref(0)
 const page = ref(1)
+const pageSize = ref(20)
 const loading = ref(true)
 const error = ref('')
 const message = ref('')
@@ -35,7 +37,7 @@ const timeLabel = (raw) => raw ? new Date(raw).toLocaleString() : '—'
 async function load() {
   loading.value = true
   error.value = ''
-  const params = new URLSearchParams({ page: String(page.value) })
+  const params = new URLSearchParams({ page: String(page.value), page_size: String(pageSize.value) })
   if (platform.value && filters.value.tenantId) params.set('tenant_id', filters.value.tenantId)
   if (filters.value.status) params.set('status', filters.value.status)
   if (filters.value.issuerType) params.set('issuer_type', filters.value.issuerType)
@@ -63,10 +65,18 @@ async function makeCodes() {
     const result = await management('redemption-batches', 'POST',
       { points: codePoints.value, count: Number(codeCount.value), name: 'batch' })
     codes.value = result.codes || []
-    message.value = '兑换码已生成，明文只显示这一次，请复制保存。'
+    message.value = '兑换码已生成，可在下方列表点击复制未用码。'
     search()
   } catch (e) { message.value = e.message }
   finally { busy.value = false }
+}
+async function copyCode(row) {
+  if (row.status !== 'unused' || !row.code || row.code === row.code_hint) {
+    message.value = '已用或作废的兑换码只显示掩码，不能复制完整码。'
+    return
+  }
+  try { await navigator.clipboard.writeText(row.code); message.value = '兑换码已复制。' }
+  catch { message.value = '复制失败，请手动选中兑换码复制。' }
 }
 async function copyCodes() {
   try { await navigator.clipboard.writeText(codes.value.join('\n')); message.value = '兑换码已复制。' }
@@ -130,7 +140,7 @@ onMounted(load)
         </tr></thead>
         <tbody>
           <tr v-for="row in rows" :key="row.id">
-            <td class="key">{{ row.code_hint }}</td>
+            <td class="key"><button type="button" class="code-copy" :title="row.status === 'unused' ? '点击复制完整兑换码' : '已用/作废只显示掩码，不能复制完整码'" @click="copyCode(row)">{{ row.code || row.code_hint }}</button></td>
             <td>{{ row.points }}</td>
             <td v-if="platform">{{ tenantLabel(row) }}</td>
             <td>{{ issuerLabel(row) }}</td>
@@ -139,16 +149,18 @@ onMounted(load)
             <td>{{ row.redeemed_user_account || '—' }}</td>
             <td class="nowrap">{{ timeLabel(row.redeemed_at) }}</td>
             <td class="nowrap">{{ timeLabel(row.created_at) }}</td>
-            <td><ElButton v-if="row.status === 'unused'" link :loading="busy" @click="voidCode(row)">作废</ElButton></td>
+            <td class="nowrap"><ElButton link :disabled="row.status !== 'unused'" :title="row.status === 'unused' ? '复制完整兑换码' : '已用/作废只显示掩码，不能复制完整码'" @click="copyCode(row)">复制</ElButton><ElButton v-if="row.status === 'unused'" link :loading="busy" @click="voidCode(row)">作废</ElButton></td>
           </tr>
           <tr v-if="!rows.length"><td :colspan="platform ? 10 : 9" class="muted">暂无兑换码。</td></tr>
         </tbody>
       </table>
     </div>
+    <p class="muted">未用兑换码可点击或用「复制」按钮复制完整码；已用/作废只显示掩码，不能复制完整码。</p>
     <div class="pagination">
       <span>共 {{ total }} 条 · 第 {{ page }} 页</span>
+      <PageSizeSelect v-model="pageSize" :disabled="loading" @change="page = 1; load()" />
       <ElButton :disabled="loading || page <= 1" @click="page--; load()">上一页</ElButton>
-      <ElButton :disabled="loading || page * 20 >= total" @click="page++; load()">下一页</ElButton>
+      <ElButton :disabled="loading || page * pageSize >= total" @click="page++; load()">下一页</ElButton>
     </div>
   </section>
 </template>
@@ -164,4 +176,6 @@ onMounted(load)
 .key { overflow-wrap: anywhere; }
 .muted { color: #586b65; }
 pre { white-space: pre-wrap; }
+.code-copy { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.code-copy:hover { text-decoration: underline; }
 </style>

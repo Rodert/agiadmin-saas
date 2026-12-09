@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElButton } from 'element-plus'
 import { asList, loadAllTenants, management } from '../admin'
 import SearchSelect from '../components/SearchSelect.vue'
+import PageSizeSelect from '../components/PageSizeSelect.vue'
 
 // 调用明细: every model call (chat/image/API) with tenant, user, key,
 // model route, billing mode, usage and both point amounts.
@@ -15,6 +16,7 @@ const platform = computed(() => props.scope === 'platform')
 const rows = ref([])
 const total = ref(0)
 const page = ref(1)
+const pageSize = ref(20)
 const loading = ref(true)
 const error = ref('')
 const filters = ref({ tenantId: '', userId: '', keyId: '', model: '', channelId: '', status: '', from: '', to: '' })
@@ -108,7 +110,7 @@ async function onTenantChange() {
 async function load() {
   loading.value = true
   error.value = ''
-  const params = new URLSearchParams({ page: String(page.value) })
+  const params = new URLSearchParams({ page: String(page.value), page_size: String(pageSize.value) })
   if (platform.value && filters.value.tenantId) params.set('tenant_id', filters.value.tenantId)
   if (filters.value.userId) params.set('user_id', filters.value.userId)
   if (filters.value.keyId) params.set('key_id', filters.value.keyId)
@@ -189,8 +191,9 @@ onMounted(async () => { await loadFilters(); await load() })
     </div>
     <div class="pagination">
       <span>共 {{ total }} 条 · 第 {{ page }} 页</span>
+      <PageSizeSelect v-model="pageSize" :disabled="loading" @change="page = 1; load()" />
       <ElButton :disabled="loading || page <= 1" @click="page--; load()">上一页</ElButton>
-      <ElButton :disabled="loading || page * 20 >= total" @click="page++; load()">下一页</ElButton>
+      <ElButton :disabled="loading || page * pageSize >= total" @click="page++; load()">下一页</ElButton>
     </div>
   </section>
 </template>

@@ -116,6 +116,8 @@ CREATE TABLE `auth_session` (
     `principal_type` VARCHAR(24) NOT NULL,
     `principal_id` BIGINT NOT NULL,
     `token_hash` BINARY(32) NOT NULL,
+    `ip` VARCHAR(64) NOT NULL DEFAULT '',
+    `user_agent` VARCHAR(1024) NOT NULL DEFAULT '',
     `expires_at` DATETIME(6) NOT NULL,
     `revoked_at` DATETIME(6) NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -124,6 +126,6 @@ CREATE TABLE `auth_session` (
     KEY idx_tenant_id_principal_type_principal_id (tenant_id,principal_type,principal_id),
     FOREIGN KEY (tenant_id) REFERENCES `tenant` (id),
     CHECK ((principal_type = 'platform_admin' AND tenant_id IS NULL) OR (principal_type IN ('tenant_admin','user') AND tenant_id IS NOT NULL))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='会话和撤销记录';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='登录会话：每设备一行，存登录 IP 与完整 User-Agent，撤销即强制下线';
 
 ALTER TABLE tenant ADD FOREIGN KEY (id, primary_domain_id) REFERENCES tenant_domain (tenant_id, id);

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
 import { management } from '../admin'
 import CrudTable from '../components/CrudTable.vue'
+import PageSizeSelect from '../components/PageSizeSelect.vue'
 
 // 租户存储（平台后台）: each tenant's storage config status, usage and
 // retention setting. OSS transfer is not wired yet and no credential
@@ -12,7 +13,7 @@ import CrudTable from '../components/CrudTable.vue'
 const rows = ref([])
 const total = ref(0)
 const page = ref(1)
-const pageSize = 20
+const pageSize = ref(20)
 const search = ref('')
 const loading = ref(true)
 const error = ref('')
@@ -29,12 +30,12 @@ const displayRows = computed(() => rows.value.map(r => ({
   ossLabel: r.oss?.status === 'not_wired' ? '未接线' : (r.oss?.status || '—'),
   secretLabel: r.oss?.secret_configured ? (r.oss.access_key_masked || '已配置（掩码）') : '未配置',
 })))
-const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 
 async function load() {
   loading.value = true
   error.value = ''
-  const params = new URLSearchParams({ page: String(page.value), page_size: String(pageSize) })
+  const params = new URLSearchParams({ page: String(page.value), page_size: String(pageSize.value) })
   if (search.value.trim()) params.set('q', search.value.trim())
   try {
     const data = await management('tenant-storage?' + params)
@@ -71,6 +72,7 @@ onMounted(load)
       ]" />
     <div class="pagination">
       <span>共 {{ total }} 个租户，第 {{ page }} / {{ pages }} 页</span>
+      <PageSizeSelect v-model="pageSize" :disabled="loading" @change="page = 1; load()" />
       <ElButton :disabled="page <= 1 || loading" @click="turn(-1)">上一页</ElButton>
       <ElButton :disabled="page >= pages || loading" @click="turn(1)">下一页</ElButton>
     </div>

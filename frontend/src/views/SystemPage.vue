@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElDialog, ElInput, ElTree } from 'element-plus'
 import CrudTable from '../components/CrudTable.vue'
+import PageSizeSelect from '../components/PageSizeSelect.vue'
 import { can, management, refreshAccess } from '../admin'
 
 const props = defineProps({ module: { type: String, required: true }, scope: String })
@@ -32,7 +33,7 @@ const definitions = {
     resource: 'system/login-logs', title: '登录日志', readonly: true, columns: [{ prop: 'account', label: '账号', width: 140 }, { prop: 'principal_type', label: '类型', width: 120 }, { prop: 'ip', label: 'IP', width: 140 }, { prop: 'successLabel', label: '结果', width: 80 }, { prop: 'message', label: '说明' }, { prop: 'created_at', label: '时间', width: 180 }],
   },
   'online-users': {
-    resource: 'system/online-users', title: '在线用户', readonly: true, columns: [{ prop: 'account', label: '用户账号', width: 150 }, { prop: 'tenant_id', label: '租户 ID', width: 90 }, { prop: 'user_id', label: '用户 ID', width: 90 }, { prop: 'created_at', label: '登录时间', width: 180 }, { prop: 'expires_at', label: '过期时间', width: 180 }],
+    resource: 'system/online-users', title: '在线用户', readonly: true, columns: [{ prop: 'account', label: '账号', width: 150 }, { prop: 'identityLabel', label: '身份', width: 110 }, { prop: 'tenantLabel', label: '租户', width: 130 }, { prop: 'device', label: '设备/浏览器', width: 150 }, { prop: 'ip', label: 'IP', width: 130 }, { prop: 'user_agent', label: '请求头', width: 220, tooltip: true }, { prop: 'created_at', label: '登录时间', width: 180 }, { prop: 'expires_at', label: '过期时间', width: 180 }],
   },
 }
 
@@ -40,6 +41,7 @@ const definition = computed(() => definitions[props.module] || definitions.roles
 const rows = ref([])
 const total = ref(0)
 const page = ref(1)
+const pageSize = ref(20)
 const query = ref('')
 const search = ref('')
 const busy = ref(false)
@@ -81,6 +83,8 @@ function formatRow(row) {
   if (Array.isArray(result.menu_keys)) result.menuLabel = result.menu_keys.length + ' 项'
   result.statusLabel = result.status === 'active' ? '启用' : result.status === 'published' ? '已发布' : result.status === 'draft' ? '草稿' : result.status === 'running' ? '运行中' : result.status === 'paused' ? '已暂停' : '已停用'
   result.successLabel = result.success ? '成功' : '失败'
+  result.identityLabel = { platform_admin: '平台管理员', tenant_admin: '租户管理员', user: '普通用户' }[result.principal_type] || result.principal_type || ''
+  result.tenantLabel = result.tenant_name || (result.principal_type === 'platform_admin' ? '平台' : result.tenant_id || '')
   result.typeLabel = { directory: '目录', menu: '页面', button: '按钮' }[result.menu_type] || result.menu_type || ''
   result.parentLabel = menuOptions.value.find(menu => menu.id === result.parent_id)?.name || '顶级'
   return result
@@ -97,7 +101,7 @@ async function load() {
     if (props.module === 'roles' || props.module === 'menus') {
       menuOptions.value = await management('system/menus/options')
     }
-    const params = new URLSearchParams({ q: search.value, page: String(page.value) })
+    const params = new URLSearchParams({ q: search.value, page: String(page.value), page_size: String(pageSize.value) })
     const response = await management(definition.value.resource + '?' + params)
     if (Array.isArray(response)) {
       rows.value = response.map(formatRow)
@@ -222,7 +226,7 @@ onMounted(load)
         <ElButton v-if="props.module === 'online-users' && can('online-users-revoke')" link type="danger" @click="revoke(row)">强制下线</ElButton>
       </template>
     </CrudTable>
-    <div class="pagination"><span>共 {{ total }} 条 · 第 {{ page }} 页</span><ElButton :disabled="busy || page <= 1" @click="page--; load()">上一页</ElButton><ElButton :disabled="busy || page * 20 >= total" @click="page++; load()">下一页</ElButton></div>
+    <div class="pagination"><span>共 {{ total }} 条 · 第 {{ page }} 页</span><PageSizeSelect v-model="pageSize" :disabled="busy" @change="page = 1; load()" /><ElButton :disabled="busy || page <= 1" @click="page--; load()">上一页</ElButton><ElButton :disabled="busy || page * pageSize >= total" @click="page++; load()">下一页</ElButton></div>
   </section>
 
   <ElDialog destroy-on-close v-if="canEdit" v-model="dialog" :title="current ? '编辑' + definition.title : '新增' + definition.title" width="min(560px, 92vw)" :close-on-click-modal="!saving" :show-close="!saving">

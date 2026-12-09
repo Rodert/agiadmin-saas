@@ -2,6 +2,7 @@ import { ref } from 'vue'
 
 export const session = ref(null)
 export const pendingChange = ref(null)
+export const restoringSession = ref(false)
 let authorization = ''
 
 const messages = {
@@ -50,16 +51,60 @@ function readableError(status, data) {
   return messages[status] || '服务暂时不可用，请重试。'
 }
 
-export function signOut() {
-  authorization = ''
-  session.value = null
-  pendingChange.value = null
-}
-
 // The backend resolves the site from Host and the optional /t/{id} prefix.
 export const sitePrefix = location.pathname.match(/^\/t\/[1-9]\d*(?=\/)/)?.[0] || ''
 export const entry = location.pathname.slice(sitePrefix.length).split('/')[1]
 export const base = sitePrefix + '/' + entry
+
+// Persist the admin token per entry + site so a page refresh restores the
+// session instead of bouncing to the login form. Platform and tenant
+// entries (and different tenant sites) never share a stored token.
+const tokenKey = `agiadmin:admin-token:${location.host}${sitePrefix}:${entry}`
+
+function persistSession(account, token, expiresAt) {
+  try { localStorage.setItem(tokenKey, JSON.stringify({ account, token, expires_at: expiresAt || tokenExpiry(token) })) } catch { /* storage unavailable */ }
+}
+
+// JWT exp (seconds) without verifying: only used to drop/schedule expiry
+// locally; the backend remains the authority on every request.
+export function tokenExpiry(token) {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+    return payload.exp ? payload.exp * 1000 : 0
+  } catch { return 0 }
+}
+
+let expiryTimer = null
+function scheduleExpiry(token) {
+  clearTimeout(expiryTimer)
+  const at = tokenExpiry(token)
+  if (!at) return
+  const delay = at - Date.now()
+  if (delay <= 0) { signOut(false); return }
+  // setTimeout caps at ~24.8 days; re-arm for longer lifetimes.
+  expiryTimer = setTimeout(() => scheduleExpiry(token), Math.min(delay, 2 ** 31 - 1))
+}
+
+function clearPersistedSession() {
+  try { localStorage.removeItem(tokenKey) } catch { /* storage unavailable */ }
+}
+
+function readPersistedSession() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(tokenKey) || 'null')
+    return saved?.token ? saved : null
+  } catch { return null }
+}
+
+export function signOut(remote = true) {
+  clearTimeout(expiryTimer)
+  const auth = authorization
+  authorization = ''
+  session.value = null
+  pendingChange.value = null
+  clearPersistedSession()
+  if (remote && auth) request('admin/logout', { method: 'POST', body: {}, auth }).catch(() => {})
+}
 
 async function request(path, { method = 'GET', body, auth = authorization } = {}) {
   const headers = { Accept: 'application/json' }
@@ -69,7 +114,7 @@ async function request(path, { method = 'GET', body, auth = authorization } = {}
     method, headers, body: JSON.stringify(body), redirect: 'error', credentials: 'omit',
   })
   if (!response.ok) {
-    if (response.status === 401 && auth === authorization) signOut()
+    if (response.status === 401 && auth === authorization) signOut(false)
     const data = await response.json().catch(() => ({}))
     const error = new Error(readableError(response.status, data))
     error.code = data.error
@@ -81,28 +126,58 @@ async function request(path, { method = 'GET', body, auth = authorization } = {}
 
 export const loadEntry = () => request('admin/entry', { auth: '' })
 
-export async function signIn(account, password) {
-  const bytes = new TextEncoder().encode(account + ':' + password)
-  const auth = 'Basic ' + btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''))
-  let menu
-  try {
-    menu = await request('admin/' + entry + '/menu', { auth })
-  } catch (e) {
-    if (e.code === 'must_change_password') {
-      authorization = auth
-      pendingChange.value = { account }
-      return
-    }
-    throw e
-  }
+async function openSession(account, token) {
+  const auth = 'Bearer ' + token
+  const menu = await request('admin/' + entry + '/menu', { auth })
   if (menu.scope !== entry) throw new Error('账号与后台入口不匹配。')
   authorization = auth
   session.value = { account, role: menu.role, items: menu.items, permissions: menu.permissions }
+  scheduleExpiry(token)
+}
+
+export async function signIn(account, password) {
+  const login = await request('admin/login', { method: 'POST', body: { account, password }, auth: '' })
+  if (login.must_change_password) {
+    // Not persisted: refreshing returns to login, never a half-open session.
+    clearPersistedSession()
+    authorization = 'Bearer ' + login.token
+    pendingChange.value = { account, password }
+    return
+  }
+  await openSession(account, login.token)
+  persistSession(account, login.token, login.expires_at ? Date.parse(login.expires_at) : 0)
+}
+
+// Restore a persisted session on page load, staying on the current route.
+// An invalid/expired token is cleared (login form shows on the same route,
+// so signing in again lands back on this page); a transient failure keeps
+// the stored token for the next load.
+export async function restoreSession() {
+  if (!['platform', 'tenant'].includes(entry) || session.value) return false
+  const saved = readPersistedSession()
+  if (!saved) return false
+  if (tokenExpiry(saved.token) && tokenExpiry(saved.token) <= Date.now()) {
+    clearPersistedSession()
+    return false
+  }
+  restoringSession.value = true
+  try {
+    await openSession(saved.account || '', saved.token)
+    return true
+  } catch (e) {
+    if (e.status === 401 || e.status === 403 || e.message === '账号与后台入口不匹配。') {
+      clearPersistedSession()
+      return false
+    }
+    throw e
+  } finally {
+    restoringSession.value = false
+  }
 }
 
 export async function changeInitialPassword(next) {
-  const account = pendingChange.value?.account
-  await request('admin/security', { method: 'PUT', body: { password: next } })
+  const { account, password } = pendingChange.value || {}
+  await request('admin/security', { method: 'PUT', body: { current_password: password, password: next } })
   pendingChange.value = null
   await signIn(account, next)
 }
@@ -136,3 +211,32 @@ export async function loadAllTenants() {
 }
 
 export const domainStatusLabel = (status) => ({ active: '已绑定', pending: '待绑定', unbound: '未绑定' })[status] || ''
+
+// Multi-tab sync: signing out (or in as another account) in one tab
+// applies to every tab of the same entry + site.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== tokenKey) return
+    const saved = readPersistedSession()
+    if (!saved) {
+      if (session.value) signOut(false)
+      return
+    }
+    if ('Bearer ' + saved.token !== authorization) {
+      session.value = null
+      authorization = ''
+      restoreSession().catch(() => {})
+    }
+  })
+  // Force-offline / revocation / expiry while the page sits idle: re-check
+  // on focus and once a minute; a 401 clears the session via request().
+  let validating = false
+  const validate = async () => {
+    if (!session.value || validating || document.hidden) return
+    validating = true
+    try { await refreshAccess() } catch { /* 401 already signed out */ } finally { validating = false }
+  }
+  window.addEventListener('focus', validate)
+  document.addEventListener('visibilitychange', validate)
+  setInterval(validate, 60000)
+}

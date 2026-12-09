@@ -48,7 +48,7 @@ CREATE TABLE redemption_batch (
 
 CREATE TABLE redemption_code (
  id BIGINT NOT NULL AUTO_INCREMENT, tenant_id BIGINT NOT NULL, batch_id BIGINT NOT NULL,
- code_hash BINARY(32) NOT NULL, code_hint VARCHAR(16) NOT NULL,
+ code_hash BINARY(32) NOT NULL, code_hint VARCHAR(16) NOT NULL, code_cipher VARBINARY(128) NOT NULL,
  status VARCHAR(16) NOT NULL DEFAULT 'unused', redeemed_user_id BIGINT NULL,
  redeemed_at DATETIME(6) NULL, created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
  PRIMARY KEY(id), UNIQUE KEY uq_code_hash(code_hash), KEY idx_tenant_status(tenant_id,status),

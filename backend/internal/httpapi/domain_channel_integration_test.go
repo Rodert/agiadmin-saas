@@ -77,7 +77,7 @@ func TestDomainsChannelsAndCallLogs(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.RemoteAddr = "dc-" + tag + ":80"
 		if login != "" {
-			r.SetBasicAuth(login, password)
+			r.Header.Set("Authorization", "Bearer "+adminToken(t, handler, host, login, password, r.RemoteAddr))
 		}
 		if token != "" {
 			r.Header.Set("Authorization", "Bearer "+token)

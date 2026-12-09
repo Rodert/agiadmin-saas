@@ -671,8 +671,7 @@ func (s *server) distributionInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Ensure invite code + account exist.
-	code := fmt.Sprintf("u%d-%s", user.ID, randNo("inv")[4:12])
-	_ = s.db.WithContext(r.Context()).Exec(`INSERT INTO distribution_relation (tenant_id,user_id,invite_code) VALUES (?,?,?) ON DUPLICATE KEY UPDATE invite_code=invite_code`, user.TenantID, user.ID, code).Error
+	_ = s.ensureInviteRelation(r.Context(), user.TenantID, user.ID, 0, false)
 	_ = s.db.WithContext(r.Context()).Exec(`INSERT INTO distribution_account (tenant_id,user_id) VALUES (?,?) ON DUPLICATE KEY UPDATE user_id=user_id`, user.TenantID, user.ID).Error
 	s.rows(w, r, `SELECT r.invite_code,a.pending,a.available,a.frozen,a.withdrawn FROM distribution_relation r JOIN distribution_account a ON a.tenant_id=r.tenant_id AND a.user_id=r.user_id WHERE r.tenant_id=? AND r.user_id=?`, user.TenantID, user.ID)
 }

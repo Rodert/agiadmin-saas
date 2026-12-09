@@ -3,15 +3,18 @@ import { onMounted, ref } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
 import { asList, management } from '../admin'
 import TenantSelect from '../components/TenantSelect.vue'
+import PageSizeSelect from '../components/PageSizeSelect.vue'
 
 // 内容审核（平台后台）：词典增删启停 + 拦截日志。对话与生图入口在
 // 冻结/扣费前按启用词典拦截，命中记日志（不存完整提示词）。
 const words = ref([])
 const wordsTotal = ref(0)
 const wordsPage = ref(1)
+const wordsPageSize = ref(20)
 const logs = ref([])
 const logsTotal = ref(0)
 const logsPage = ref(1)
+const logsPageSize = ref(20)
 const loading = ref(true)
 const error = ref('')
 const message = ref('')
@@ -26,7 +29,7 @@ const timeLabel = (raw) => raw ? new Date(raw).toLocaleString() : '—'
 const tenantLabel = (row) => row.tenant_name ? `${row.tenant_name}（${row.tenant_sn}）` : (row.tenant_id || '—')
 
 async function loadWords() {
-  const params = new URLSearchParams({ page: String(wordsPage.value) })
+  const params = new URLSearchParams({ page: String(wordsPage.value), page_size: String(wordsPageSize.value) })
   if (wordFilter.value.q.trim()) params.set('q', wordFilter.value.q.trim())
   if (wordFilter.value.status) params.set('status', wordFilter.value.status)
   const data = await management('moderation/words?' + params)
@@ -34,7 +37,7 @@ async function loadWords() {
   wordsTotal.value = data?.total ?? words.value.length
 }
 async function loadLogs() {
-  const params = new URLSearchParams({ page: String(logsPage.value) })
+  const params = new URLSearchParams({ page: String(logsPage.value), page_size: String(logsPageSize.value) })
   if (logFilter.value.tenantId) params.set('tenant_id', logFilter.value.tenantId)
   if (logFilter.value.scene) params.set('scene', logFilter.value.scene)
   if (logFilter.value.word.trim()) params.set('word', logFilter.value.word.trim())
@@ -131,8 +134,9 @@ onMounted(load)
     </div>
     <div class="pagination">
       <span>共 {{ wordsTotal }} 条 · 第 {{ wordsPage }} 页</span>
+      <PageSizeSelect v-model="wordsPageSize" :disabled="loading" @change="wordsPage = 1; loadWords()" />
       <ElButton :disabled="loading || wordsPage <= 1" @click="wordsPage--; loadWords()">上一页</ElButton>
-      <ElButton :disabled="loading || wordsPage * 20 >= wordsTotal" @click="wordsPage++; loadWords()">下一页</ElButton>
+      <ElButton :disabled="loading || wordsPage * wordsPageSize >= wordsTotal" @click="wordsPage++; loadWords()">下一页</ElButton>
     </div>
 
     <h3>拦截日志</h3>
@@ -164,8 +168,9 @@ onMounted(load)
     </div>
     <div class="pagination">
       <span>共 {{ logsTotal }} 条 · 第 {{ logsPage }} 页</span>
+      <PageSizeSelect v-model="logsPageSize" :disabled="loading" @change="logsPage = 1; loadLogs()" />
       <ElButton :disabled="loading || logsPage <= 1" @click="logsPage--; loadLogs()">上一页</ElButton>
-      <ElButton :disabled="loading || logsPage * 20 >= logsTotal" @click="logsPage++; loadLogs()">下一页</ElButton>
+      <ElButton :disabled="loading || logsPage * logsPageSize >= logsTotal" @click="logsPage++; loadLogs()">下一页</ElButton>
     </div>
   </section>
 </template>

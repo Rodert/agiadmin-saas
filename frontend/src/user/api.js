@@ -5,9 +5,48 @@
 export const sitePrefix = location.pathname.match(/^\/t\/[1-9]\d*(?=\/)/)?.[0] || ''
 
 const tokenKey = `agiadmin:user-token:${location.host}${sitePrefix}`
-export const getToken = () => { try { return localStorage.getItem(tokenKey) || '' } catch { return '' } }
-export const setToken = (token) => { try { localStorage.setItem(tokenKey, token) } catch { /* storage unavailable */ } }
-export const clearToken = () => { try { localStorage.removeItem(tokenKey) } catch { /* storage unavailable */ } }
+export function tokenExpiry(token) {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+    return payload.exp ? payload.exp * 1000 : 0
+  } catch { return 0 }
+}
+let expiryTimer = null
+function scheduleExpiry(token) {
+  clearTimeout(expiryTimer)
+  const at = token ? tokenExpiry(token) : 0
+  if (!at) return
+  const delay = at - Date.now()
+  if (delay <= 0) { onUnauthorized(); return }
+  expiryTimer = setTimeout(() => scheduleExpiry(token), Math.min(delay, 2 ** 31 - 1))
+}
+export const getToken = () => {
+  try {
+    const token = localStorage.getItem(tokenKey) || ''
+    if (token && tokenExpiry(token) && tokenExpiry(token) <= Date.now()) {
+      localStorage.removeItem(tokenKey)
+      return ''
+    }
+    return token
+  } catch { return '' }
+}
+export const setToken = (token) => {
+  try { localStorage.setItem(tokenKey, token) } catch { /* storage unavailable */ }
+  scheduleExpiry(token)
+}
+export const clearToken = () => {
+  clearTimeout(expiryTimer)
+  try { localStorage.removeItem(tokenKey) } catch { /* storage unavailable */ }
+}
+// Multi-tab sync + expiry scheduling for a token restored on page load.
+if (typeof window !== 'undefined') {
+  scheduleExpiry(getToken())
+  window.addEventListener('storage', (event) => {
+    if (event.key !== tokenKey) return
+    scheduleExpiry(getToken())
+    window.dispatchEvent(new CustomEvent('agi-user-session-changed'))
+  })
+}
 
 const codeMessages = {
   invalid_credentials: '账号或密码不正确，或登录已过期，请重新登录。',

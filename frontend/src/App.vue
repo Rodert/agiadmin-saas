@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElButton, ElInput } from 'element-plus'
-import { base, changeInitialPassword, entry, loadEntry, pendingChange, session, signIn, signOut } from './admin'
+import { base, changeInitialPassword, entry, loadEntry, pendingChange, restoreSession, restoringSession, session, signIn, signOut } from './admin'
 import AdminLayout from './layout/AdminLayout.vue'
 import UserApp from './views/UserApp.vue'
 
@@ -38,7 +38,14 @@ async function identify() {
     site.value = await loadEntry()
   } catch (e) { error.value = e.message }
 }
-onMounted(() => { if (supported) identify() })
+onMounted(async () => {
+  if (!supported) return
+  // Restore the persisted session in place: the current route is kept, so
+  // refreshing e.g. /tenant/redemption-codes stays on that page.
+  const restoring = restoreSession().catch(e => { error.value = e.message })
+  await identify()
+  await restoring
+})
 
 async function login() {
   busy.value = true
@@ -69,9 +76,9 @@ function enterTenant() {
 
 <template>
   <UserApp v-if="route.path.endsWith('/app')" />
-  <AdminLayout v-else-if="session" :name="site.name" :area="areaName" :account="session.account"
+  <AdminLayout v-else-if="session" :name="site?.name || areaName" :area="areaName" :account="session.account"
     :items="menuItems" :base="base" :title="selected?.label || '页面不可用'" @logout="signOut">
-    <RouterView v-if="selected" :key="selected.key" :scope="entry" @brand-updated="name => site.name = name" />
+    <RouterView v-if="selected" :key="selected.key" :scope="entry" @brand-updated="name => { if (site) site.name = name }" />
     <div v-else class="panel">请从菜单选择当前账号可访问的页面。</div>
   </AdminLayout>
 
@@ -96,6 +103,10 @@ function enterTenant() {
         </form>
         <p v-else>当前站点为 {{ site.name }}。<a :href="base.replace(/platform$/, 'tenant')">进入租户后台</a></p>
       </template>
+      <template v-else-if="restoringSession">
+        <h1>{{ areaName }}</h1>
+        <p role="status">正在恢复登录状态…</p>
+      </template>
       <template v-else-if="pendingChange">
         <h1>首次登录，请修改初始密码</h1>
         <p class="muted">账号 {{ pendingChange.account }} 使用的是初始化密码，修改后才能进入后台。新密码不能与初始密码相同。</p>
@@ -117,6 +128,7 @@ function enterTenant() {
           <ElInput id="account" v-model="account" required maxlength="100" autocomplete="username" />
           <label for="password">密码</label>
           <ElInput id="password" v-model="password" required type="password" autocomplete="current-password" />
+          <p v-if="error" role="alert" class="error">{{ error }}</p>
           <p v-if="error" role="alert" class="error">{{ error }}</p>
           <ElButton native-type="submit" type="primary" :loading="busy">登录</ElButton>
         </form>

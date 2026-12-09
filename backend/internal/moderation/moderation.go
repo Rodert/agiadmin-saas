@@ -191,7 +191,7 @@ func pageBounds(page, pageSize int) (int, int) {
 	if page < 1 {
 		page = 1
 	}
-	if pageSize < 1 || pageSize > 100 {
+	if pageSize < 1 || pageSize > 200 {
 		pageSize = 20
 	}
 	return page, pageSize

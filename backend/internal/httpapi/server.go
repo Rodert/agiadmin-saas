@@ -52,6 +52,7 @@ func (s *server) tenantRoutes(routes routeRegistrar) {
 	routes.HandleFunc("GET /v1/tasks/{taskNo}", s.taskDetail)
 	routes.HandleFunc("GET /v1/me", s.me)
 	routes.HandleFunc("POST /v1/logout", s.logout)
+	routes.HandleFunc("POST /v1/change-password", s.changePassword)
 	routes.HandleFunc("GET /v1/image-prices", s.imagePrices)
 	routes.HandleFunc("POST /v1/image-tasks", s.submitImage)
 	s.commerceRoutes(routes)
@@ -185,7 +186,7 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		code, msg = 400, "invalid_role"
 	case errors.Is(err, system.ErrForbidden):
 		code, msg = 403, "forbidden"
-	case errors.Is(err, admin.ErrSamePassword):
+	case errors.Is(err, admin.ErrSamePassword), errors.Is(err, identity.ErrSamePassword):
 		code, msg = 400, "password_unchanged"
 	case errors.Is(err, billing.ErrInput), errors.Is(err, identity.ErrInput), errors.Is(err, tenant.ErrDetails):
 		code, msg = 400, "invalid_input"

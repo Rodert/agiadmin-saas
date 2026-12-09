@@ -26,7 +26,7 @@ func TestListRequiresAuditedAdmin(t *testing.T) {
 	if _, err := svc.List(context.Background(), Query{}); !errors.Is(err, ErrInput) {
 		t.Fatalf("err = %v, want ErrInput", err)
 	}
-	if _, err := svc.List(context.Background(), Query{AdminID: 1, PageSize: 101}); !errors.Is(err, ErrInput) {
+	if _, err := svc.List(context.Background(), Query{AdminID: 1, PageSize: 201}); !errors.Is(err, ErrInput) {
 		t.Fatalf("err = %v, want ErrInput", err)
 	}
 }

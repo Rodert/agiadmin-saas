@@ -76,7 +76,7 @@ func CallLogs(ctx context.Context, db *gorm.DB, filter CallLogFilter) (CallLogPa
 	if filter.Page < 1 {
 		filter.Page = 1
 	}
-	if filter.PageSize < 1 || filter.PageSize > 100 {
+	if filter.PageSize < 1 || filter.PageSize > 200 {
 		filter.PageSize = 20
 	}
 	query := db.WithContext(ctx).Table("consumption_log c")

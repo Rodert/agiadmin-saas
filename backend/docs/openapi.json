@@ -245,7 +245,7 @@
         "tags": [
           "站点与用户"
         ],
-        "summary": "登录并取得 24 小时用户令牌",
+        "summary": "登录并取得 7 天用户令牌",
         "operationId": "login",
         "x-route-scopes": [
           "tenant"
@@ -307,7 +307,7 @@
             }
           }
         },
-        "description": "每站、每来源 IP、每入口每分钟 30 次。"
+        "description": "每设备一会话，服务端记录登录 IP 与完整 User-Agent；令牌 7 天有效，退出、改密或强制下线即撤销。每站、每来源 IP、每入口每分钟 30 次。"
       }
     },
     "/v1/me": {
@@ -911,6 +911,180 @@
         }
       }
     },
+    "/v1/admin/login": {
+      "post": {
+        "tags": [
+          "后台运营"
+        ],
+        "summary": "管理员登录并取得会话令牌",
+        "operationId": "adminLogin",
+        "description": "每设备一会话，服务端记录登录 IP 与完整 User-Agent，在线用户列表按会话展示。令牌 24 小时有效，退出、改密或强制下线即撤销。must_change_password 为 true 时须先改密。",
+        "x-route-scopes": [
+          "platform",
+          "tenant"
+        ],
+        "servers": [
+          {
+            "url": "http://localhost:10011",
+            "description": "开发平台根入口"
+          },
+          {
+            "url": "http://demo.localhost:10011",
+            "description": "开发租户子域名，可替换为已验证的租户独立域名"
+          },
+          {
+            "url": "http://localhost:10011/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {
+              "tenantId": {
+                "default": "1",
+                "description": "当前租户的实际 ID"
+              }
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    },
+                    "must_change_password": {
+                      "type": "boolean"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "must_change_password",
+                    "expires_at"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/logout": {
+      "post": {
+        "tags": [
+          "后台运营"
+        ],
+        "summary": "管理员登出（撤销当前会话）",
+        "operationId": "adminLogout",
+        "x-route-scopes": [
+          "platform",
+          "tenant"
+        ],
+        "servers": [
+          {
+            "url": "http://localhost:10011",
+            "description": "开发平台根入口"
+          },
+          {
+            "url": "http://demo.localhost:10011",
+            "description": "开发租户子域名，可替换为已验证的租户独立域名"
+          },
+          {
+            "url": "http://localhost:10011/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {
+              "tenantId": {
+                "default": "1",
+                "description": "当前租户的实际 ID"
+              }
+            }
+          }
+        ],
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "x-permission": "security",
+        "responses": {
+          "204": {
+            "description": "成功，无响应体"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/platform/menu": {
       "get": {
         "tags": [
@@ -930,7 +1104,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -992,7 +1166,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -1062,7 +1236,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -1132,7 +1306,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -1211,7 +1385,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -1293,7 +1467,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -1388,7 +1562,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -1477,7 +1651,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -1538,7 +1712,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -1602,7 +1776,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -1692,7 +1866,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -1766,7 +1940,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -1843,7 +2017,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -1911,7 +2085,7 @@
         ],
         "summary": "修改本人后台密码",
         "operationId": "changePassword",
-        "description": "新密码 8 至 72 字节且不能与当前密码相同（相同返回 400 password_unchanged），改后请求使用新密码。管理员初始密码首次登录必须先调用本接口改密；改密前其他管理接口返回 403 must_change_password。本接口对所有已认证管理员开放。",
+        "description": "须带 current_password 当前密码；新密码 8 至 72 字节且不能与当前密码相同（相同返回 400 password_unchanged）。改密后该管理员全部会话撤销，须重新登录。管理员初始密码首次登录必须先调用本接口改密；改密前其他管理接口返回 403 must_change_password。本接口对所有已认证管理员开放。",
         "x-route-scopes": [
           "platform",
           "tenant"
@@ -1938,7 +2112,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -2002,7 +2176,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -2087,7 +2261,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -2153,7 +2327,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -2227,7 +2401,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -2314,7 +2488,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -2412,7 +2586,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -2468,7 +2642,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -2539,7 +2713,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -2626,7 +2800,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -2698,7 +2872,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -2785,7 +2959,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -2898,7 +3072,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -2971,7 +3145,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -3058,7 +3232,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -3123,7 +3297,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -3197,7 +3371,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -3276,7 +3450,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -3353,7 +3527,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -3414,7 +3588,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -3493,7 +3667,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -3575,7 +3749,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -3670,7 +3844,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -3749,7 +3923,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -3831,7 +4005,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -3926,7 +4100,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -3999,7 +4173,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -4072,7 +4246,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -4153,7 +4327,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -4234,7 +4408,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -4312,7 +4486,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -4404,7 +4578,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -4541,7 +4715,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -4624,7 +4798,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -4730,7 +4904,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -4806,7 +4980,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -4882,7 +5056,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -4968,7 +5142,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -5880,7 +6054,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -5985,7 +6159,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "requestBody": {
@@ -6098,7 +6272,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -6196,7 +6370,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "requestBody": {
@@ -6304,7 +6478,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "requestBody": {
@@ -6432,7 +6606,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "requestBody": {
@@ -6531,7 +6705,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "requestBody": {
@@ -6645,7 +6819,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -6754,7 +6928,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -6824,7 +6998,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -6921,7 +7095,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -7049,7 +7223,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -8054,7 +8228,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "requestBody": {
@@ -8158,7 +8332,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "requestBody": {
@@ -8243,7 +8417,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -8311,7 +8485,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -8439,7 +8613,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -8546,7 +8720,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -8661,7 +8835,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -8791,7 +8965,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -8899,7 +9073,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100
+              "maximum": 200
             }
           }
         ],
@@ -8991,7 +9165,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -9102,7 +9276,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -9143,7 +9317,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100
+              "maximum": 200
             }
           }
         ],
@@ -9221,7 +9395,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "requestBody": {
@@ -9306,7 +9480,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -9400,7 +9574,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -9472,7 +9646,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -9531,7 +9705,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100
+              "maximum": 200
             }
           }
         ],
@@ -9626,7 +9800,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -9708,7 +9882,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100
+              "maximum": 200
             }
           }
         ],
@@ -9800,7 +9974,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -9868,7 +10042,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -9982,7 +10156,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -10029,7 +10203,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100
+              "maximum": 200
             }
           }
         ],
@@ -10105,7 +10279,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "responses": {
@@ -10196,7 +10370,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -10328,7 +10502,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -10430,7 +10604,7 @@
         ],
         "security": [
           {
-            "AdminBasic": []
+            "AdminBearer": []
           }
         ],
         "parameters": [
@@ -10531,14 +10705,88 @@
         },
         "x-permission": "pricing-write"
       }
+    },
+    "/v1/change-password": {
+      "post": {
+        "tags": [
+          "站点与用户"
+        ],
+        "summary": "修改密码并撤销全部会话",
+        "operationId": "changePassword",
+        "x-route-scopes": [
+          "tenant"
+        ],
+        "servers": [
+          {
+            "url": "http://demo.localhost:10011",
+            "description": "开发租户子域名，可替换为已验证的租户独立域名"
+          },
+          {
+            "url": "http://localhost:10011/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {
+              "tenantId": {
+                "default": "1",
+                "description": "当前租户的实际 ID"
+              }
+            }
+          }
+        ],
+        "security": [
+          {
+            "UserBearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "成功，无响应体"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          }
+        },
+        "description": "须带 current_password 当前密码；新密码 8 至 72 字节且不能与当前密码相同（相同返回 400 password_unchanged）。改密后该用户全部设备会话撤销，须重新登录。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "current_password": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "current_password",
+                  "password"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "securitySchemes": {
-      "AdminBasic": {
+      "AdminBearer": {
         "type": "http",
-        "scheme": "basic",
-        "description": "当前作用域管理员的账号密码。失败按作用域及来源 IP 限流，每分钟 30 次。"
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "管理员登录（POST /v1/admin/login）签发的会话令牌，每设备一会话；强制下线或改密后失效。登录失败按作用域及来源 IP 限流，每分钟 30 次。"
       },
       "UserBearer": {
         "type": "http",
@@ -12046,6 +12294,7 @@
       },
       "OnlineUser": {
         "type": "object",
+        "description": "一条在线登录会话（每设备一行）。平台管理员可见全部身份，租户管理员仅见本租户租户管理员与普通用户。",
         "properties": {
           "session_id": {
             "type": "string",
@@ -12055,11 +12304,31 @@
             "type": "string",
             "pattern": "^[0-9]+$"
           },
-          "user_id": {
+          "tenant_name": {
+            "type": "string"
+          },
+          "principal_type": {
+            "type": "string",
+            "enum": [
+              "platform_admin",
+              "tenant_admin",
+              "user"
+            ]
+          },
+          "principal_id": {
             "type": "string",
             "pattern": "^[0-9]+$"
           },
           "account": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "user_agent": {
             "type": "string"
           },
           "expires_at": {
@@ -12074,8 +12343,13 @@
         "required": [
           "session_id",
           "tenant_id",
-          "user_id",
+          "tenant_name",
+          "principal_type",
+          "principal_id",
           "account",
+          "device",
+          "ip",
+          "user_agent",
           "expires_at",
           "created_at"
         ]
@@ -12181,6 +12455,10 @@
         "properties": {
           "token": {
             "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -12306,6 +12584,9 @@
       "NewPassword": {
         "type": "object",
         "properties": {
+          "current_password": {
+            "type": "string"
+          },
           "password": {
             "type": "string",
             "format": "password",
@@ -12313,6 +12594,7 @@
           }
         },
         "required": [
+          "current_password",
           "password"
         ],
         "additionalProperties": false

@@ -56,7 +56,7 @@ func TestCustomAdminRoleIsTenantScopedAndEnforced(t *testing.T) {
 		r.RemoteAddr = "role-test-" + suffix + ":80"
 		r.Header.Set("Content-Type", "application/json")
 		if account != "" {
-			r.SetBasicAuth(account, password)
+			r.Header.Set("Authorization", "Bearer "+adminToken(t, api, host, account, password, r.RemoteAddr))
 		}
 		w := httptest.NewRecorder()
 		api.ServeHTTP(w, r)

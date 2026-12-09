@@ -18,30 +18,37 @@ func (s *server) systemManagement(mux routeRegistrar, platform bool, protect adm
 		return system.TenantScope(site(r).ID)
 	}
 
-	pageArgs := func(r *http.Request) (string, int, error) {
+	pageArgs := func(r *http.Request) (string, int, int, error) {
 		search := strings.TrimSpace(r.URL.Query().Get("q"))
-		page := 1
+		page, pageSize := 1, system.DefaultPageSize
 		if raw := r.URL.Query().Get("page"); raw != "" {
 			parsed, err := strconv.Atoi(raw)
 			if err != nil || parsed < 1 || parsed > 1000000 {
-				return "", 0, identity.ErrInput
+				return "", 0, 0, identity.ErrInput
 			}
 			page = parsed
 		}
-		if len(search) > 300 {
-			return "", 0, identity.ErrInput
+		if raw := r.URL.Query().Get("page_size"); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed < 1 || parsed > system.MaxPageSize {
+				return "", 0, 0, identity.ErrInput
+			}
+			pageSize = parsed
 		}
-		return search, page, nil
+		if len(search) > 300 {
+			return "", 0, 0, identity.ErrInput
+		}
+		return search, page, pageSize, nil
 	}
 
-	list := func(feature, path string, fetch func(*http.Request, system.Scope, string, int) (any, error)) {
+	list := func(feature, path string, fetch func(*http.Request, system.Scope, string, int, int) (any, error)) {
 		mux.HandleFunc("GET /v1/admin/system/"+path, protect(feature, func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
-			search, page, err := pageArgs(r)
+			search, page, pageSize, err := pageArgs(r)
 			if err != nil {
 				s.fail(w, r, err)
 				return
 			}
-			result, err := fetch(r, scope(r), search, page)
+			result, err := fetch(r, scope(r), search, page, pageSize)
 			if err != nil {
 				s.fail(w, r, err)
 				return
@@ -66,20 +73,20 @@ func (s *server) systemManagement(mux routeRegistrar, platform bool, protect adm
 		}
 		reply(w, http.StatusOK, items)
 	}))
-	list("roles", "roles", func(r *http.Request, sc system.Scope, q string, page int) (any, error) {
-		return system.ListRoles(r.Context(), s.db, sc, q, page)
+	list("roles", "roles", func(r *http.Request, sc system.Scope, q string, page, size int) (any, error) {
+		return system.ListRoles(r.Context(), s.db, sc, q, page, size)
 	})
-	list("menus", "menus", func(r *http.Request, sc system.Scope, q string, page int) (any, error) {
-		return system.ListMenus(r.Context(), s.db, sc, q, page)
+	list("menus", "menus", func(r *http.Request, sc system.Scope, q string, page, size int) (any, error) {
+		return system.ListMenus(r.Context(), s.db, sc, q, page, size)
 	})
-	list("operation-logs", "operation-logs", func(r *http.Request, sc system.Scope, q string, page int) (any, error) {
-		return system.ListOperationLogs(r.Context(), s.db, sc, q, page)
+	list("operation-logs", "operation-logs", func(r *http.Request, sc system.Scope, q string, page, size int) (any, error) {
+		return system.ListOperationLogs(r.Context(), s.db, sc, q, page, size)
 	})
-	list("login-logs", "login-logs", func(r *http.Request, sc system.Scope, q string, page int) (any, error) {
-		return system.ListLoginLogs(r.Context(), s.db, sc, q, page)
+	list("login-logs", "login-logs", func(r *http.Request, sc system.Scope, q string, page, size int) (any, error) {
+		return system.ListLoginLogs(r.Context(), s.db, sc, q, page, size)
 	})
-	list("online-users", "online-users", func(r *http.Request, sc system.Scope, _ string, page int) (any, error) {
-		return system.ListOnlineUsers(r.Context(), s.db, sc, page)
+	list("online-users", "online-users", func(r *http.Request, sc system.Scope, _ string, page, size int) (any, error) {
+		return system.ListOnlineUsers(r.Context(), s.db, sc, page, size)
 	})
 
 	mux.HandleFunc("GET /v1/admin/system/monitor", protect("monitor", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {

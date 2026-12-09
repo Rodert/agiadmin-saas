@@ -52,6 +52,50 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 		reply(w, 200, map[string]string{"scope": area, "name": name})
 	})
 
+	// Admin login issues a per-device session token (auth_session row with
+	// IP + full User-Agent); force-offline revokes that row.
+	mux.HandleFunc("POST /v1/admin/login", func(w http.ResponseWriter, r *http.Request) {
+		scopeID := scope(r)
+		systemScope := system.PlatformScope()
+		adminType := "platform_admin"
+		if !platform {
+			systemScope = system.TenantScope(scopeID)
+			adminType = "tenant_admin"
+		}
+		if !s.allowAttempts(w, r, scopeID, "admin") {
+			return
+		}
+		var body struct {
+			Account  string `json:"account"`
+			Password string `json:"password"`
+		}
+		if !s.decode(w, r, &body) {
+			return
+		}
+		query := s.db.WithContext(r.Context()).Table("platform_admin")
+		if !platform {
+			query = s.db.WithContext(r.Context()).Table("tenant_admin").Where("tenant_id=?", scopeID)
+		}
+		var actor adminActor
+		err := query.Where("account=? AND status='active'", body.Account).Take(&actor).Error
+		if err == gorm.ErrRecordNotFound || (err == nil && bcrypt.CompareHashAndPassword([]byte(actor.PasswordHash), []byte(body.Password)) != nil) {
+			s.recordAdminLogin(r, systemScope, adminType, 0, body.Account, false, "invalid credentials")
+			s.fail(w, r, identity.ErrInvalid)
+			return
+		}
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		token, expiresAt, err := identity.IssueAdminSession(r.Context(), s.db, s.cfg.TokenKey, scopeID, adminType, actor.ID, clientInfo(r))
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		s.recordAdminLogin(r, systemScope, adminType, actor.ID, actor.Account, true, "success")
+		reply(w, 200, map[string]any{"token": token, "must_change_password": actor.MustChangePassword, "expires_at": expiresAt})
+	})
+
 	protect := func(feature string, handler adminHandler) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			scopeID := scope(r)
@@ -61,18 +105,30 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 				systemScope = system.TenantScope(scopeID)
 				adminType = "tenant_admin"
 			}
-			if !s.checkAttempts(w, r, scopeID, "admin", "check") {
+			raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !ok || raw == "" {
+				s.fail(w, r, identity.ErrInvalid)
 				return
 			}
-			deny := func() {
-				s.recordAdminLogin(r, systemScope, adminType, 0, "", false, "invalid credentials")
-				if s.allowAttempts(w, r, scopeID, "admin") {
-					s.fail(w, r, identity.ErrInvalid)
-				}
+			tenantID, principalType, principalID, err := identity.ParseAdminToken(s.cfg.TokenKey, raw)
+			if err != nil {
+				s.fail(w, r, identity.ErrInvalid)
+				return
 			}
-			account, password, ok := r.BasicAuth()
-			if !ok {
-				deny()
+			active, err := identity.AdminSessionActive(r.Context(), s.db, tenantID, principalType, principalID, raw)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			if !active {
+				s.fail(w, r, identity.ErrInvalid)
+				return
+			}
+			// Scope is forced by token identity + host: a tenant token can
+			// never reach platform menus/APIs, a platform token cannot enter
+			// a tenant scope, and tenant tokens cannot cross tenants.
+			if tenantID != scopeID || principalType != adminType {
+				reply(w, 403, map[string]string{"error": "forbidden"})
 				return
 			}
 			query := s.db.WithContext(r.Context()).Table("platform_admin")
@@ -80,17 +136,13 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 				query = s.db.WithContext(r.Context()).Table("tenant_admin").Where("tenant_id=?", scopeID)
 			}
 			var actor adminActor
-			err := query.Where("account=? AND status='active'", account).Take(&actor).Error
+			err = query.Where("id=? AND status='active'", principalID).Take(&actor).Error
 			if err == gorm.ErrRecordNotFound {
-				deny()
+				s.fail(w, r, identity.ErrInvalid)
 				return
 			}
 			if err != nil {
 				s.fail(w, r, err)
-				return
-			}
-			if bcrypt.CompareHashAndPassword([]byte(actor.PasswordHash), []byte(password)) != nil {
-				deny()
 				return
 			}
 			access, err := system.LoadAccess(r.Context(), s.db, systemScope, adminType, actor.ID)
@@ -103,7 +155,6 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 				return
 			}
 			actor.Access = access
-			s.recordAdminLogin(r, systemScope, adminType, actor.ID, account, true, "success")
 			if actor.MustChangePassword && feature != "security" {
 				reply(w, 403, map[string]string{"error": "must_change_password"})
 				return
@@ -140,6 +191,14 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 			handler(aw, r, scopeID, actor)
 		}
 	}
+	mux.HandleFunc("POST /v1/admin/logout", protect("security", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+		raw, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if err := identity.RevokeSessionByToken(r.Context(), s.db, raw); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		w.WriteHeader(204)
+	}))
 	s.extendedAdmin(mux, platform, protect)
 	s.alertingRoutes(mux, platform, protect)
 	s.moderationRoutes(mux, platform, protect)
@@ -507,12 +566,17 @@ func (w *auditResponseWriter) Write(value []byte) (int, error) {
 	return w.ResponseWriter.Write(value)
 }
 
-func (s *server) recordAdminLogin(r *http.Request, scope system.Scope, principalType string, principalID int64, account string, success bool, message string) {
+func clientInfo(r *http.Request) identity.ClientInfo {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr
 	}
-	if err := system.RecordLogin(r.Context(), s.db, scope, principalType, principalID, account, ip, r.UserAgent(), success, message); err != nil {
+	return identity.ClientInfo{IP: ip, UserAgent: r.UserAgent()}
+}
+
+func (s *server) recordAdminLogin(r *http.Request, scope system.Scope, principalType string, principalID int64, account string, success bool, message string) {
+	client := clientInfo(r)
+	if err := system.RecordLogin(r.Context(), s.db, scope, principalType, principalID, account, client.IP, client.UserAgent, success, message); err != nil {
 		s.log.Error("system_login_log_failed", "error", err, "scope", system.ScopeLabel(scope))
 	}
 }

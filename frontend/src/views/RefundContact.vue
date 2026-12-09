@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { ElButton, ElInput } from 'element-plus'
+import { ElAlert, ElButton, ElInput } from 'element-plus'
 import { can, loadContact, saveContact } from '../admin'
 defineProps({ scope: String })
 const card = ref(null)
@@ -29,6 +29,9 @@ async function save() {
   <section class="panel form-panel">
     <p v-if="scope === 'platform'">这是平台缺省退款联系方式：租户未设置自己的联系方式时，其用户端显示这份，请联系对应平台管理处理退款。留空的项目将隐藏。</p>
     <p v-else>本站用户联系人工退款时展示以下资料。未设置时用户端显示平台缺省联系方式；设置后显示本站自己的。留空的项目将隐藏。</p>
+    <ElAlert v-if="scope !== 'platform' && card && !card.wechat && !card.qr_image" type="warning" show-icon :closable="false"
+      title="尚未填写退款联系方式，请一定要填！"
+      description="不填的话，用户端将默认显示平台缺省说明和联系方式，用户退款时会联系到平台而不是本站。请填写本站自己的微信号或二维码。" />
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <form v-if="card" @submit.prevent="save" @input="notice = ''">
       <label for="wechat">微信号</label>

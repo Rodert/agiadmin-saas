@@ -103,7 +103,7 @@ func (s *Service) List(ctx context.Context, q Query) (Page, error) {
 	if q.PageSize <= 0 {
 		q.PageSize = 20
 	}
-	if q.PageSize > 100 {
+	if q.PageSize > 200 {
 		return Page{}, ErrInput
 	}
 	reason := strings.TrimSpace(q.Reason)

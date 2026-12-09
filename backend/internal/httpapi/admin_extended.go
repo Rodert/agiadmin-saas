@@ -1,6 +1,10 @@
 package httpapi
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -358,6 +362,40 @@ func (s *server) saveMerchant(w http.ResponseWriter, r *http.Request, scopeID in
 	}
 	w.WriteHeader(204)
 }
+
+// Redemption codes are looked up by hash; the full code is stored AES-GCM
+// encrypted so unused codes can be copied from the list later.
+func (s *server) encryptCode(code string) ([]byte, error) {
+	key := sha256.Sum256(s.cfg.TokenKey)
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return gcm.Seal(nonce, nonce, []byte(code), nil), nil
+}
+
+func (s *server) decryptCode(data []byte) (string, error) {
+	key := sha256.Sum256(s.cfg.TokenKey)
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil || len(data) < gcm.NonceSize() {
+		return "", errors.New("invalid code cipher")
+	}
+	plain, err := gcm.Open(nil, data[:gcm.NonceSize()], data[gcm.NonceSize():], nil)
+	return string(plain), err
+}
+
 func (s *server) createCodes(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
 	var in struct {
 		TenantID int64  `json:"tenant_id"`
@@ -390,7 +428,11 @@ func (s *server) createCodes(w http.ResponseWriter, r *http.Request, scopeID int
 		for i := 0; i < in.Count; i++ {
 			code := strings.ToUpper(randNo("code")[5:21])
 			codes = append(codes, code)
-			if err := tx.Exec(`INSERT INTO redemption_code (tenant_id,batch_id,code_hash,code_hint) VALUES (?,?,?,?)`, tenantID, batchID, hashText(code), code[:4]+"...").Error; err != nil {
+			cipherText, err := s.encryptCode(code)
+			if err != nil {
+				return err
+			}
+			if err := tx.Exec(`INSERT INTO redemption_code (tenant_id,batch_id,code_hash,code_hint,code_cipher) VALUES (?,?,?,?,?)`, tenantID, batchID, hashText(code), code[:4]+"...", cipherText).Error; err != nil {
 				return err
 			}
 		}
@@ -592,7 +634,7 @@ func (s *server) callLogs(w http.ResponseWriter, r *http.Request, scopeID int64,
 	}
 	if raw := query.Get("page_size"); raw != "" {
 		size, err := strconv.Atoi(raw)
-		if err != nil || size < 1 || size > 100 {
+		if err != nil || size < 1 || size > 200 {
 			s.fail(w, r, billing.ErrInput)
 			return
 		}
@@ -668,8 +710,9 @@ func (s *server) callLogOptions(w http.ResponseWriter, r *http.Request, scopeID 
 
 // redemptionCodes lists every code for the platform console (all tenants)
 // or the tenant's own codes, paginated, with who redeemed each code.
-// Codes are stored hashed; only the masked hint is shown. Search matches
-// the hint prefix or a full code (hashed before comparison).
+// Unused codes return the full code (decrypted) for copying; redeemed or
+// void codes return only the masked hint. Search matches the hint prefix
+// or a full code (hashed before comparison).
 func (s *server) redemptionCodes(w http.ResponseWriter, r *http.Request, scopeID int64, platform bool) {
 	query := r.URL.Query()
 	where := []string{"1=1"}
@@ -732,7 +775,7 @@ func (s *server) redemptionCodes(w http.ResponseWriter, r *http.Request, scopeID
 	}
 	if raw := query.Get("page_size"); raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 100 {
+		if err != nil || n < 1 || n > 200 {
 			s.fail(w, r, billing.ErrInput)
 			return
 		}
@@ -748,7 +791,7 @@ func (s *server) redemptionCodes(w http.ResponseWriter, r *http.Request, scopeID
 	}
 	var items []map[string]any
 	err := s.db.WithContext(r.Context()).Raw(`
-		SELECT c.id, c.code_hint, b.points, c.tenant_id, t.name AS tenant_name, t.sn AS tenant_sn,
+		SELECT c.id, c.code_hint, c.code_cipher, b.points, c.tenant_id, t.name AS tenant_name, t.sn AS tenant_sn,
 			b.issuer_type, b.issuer_id,
 			CASE WHEN b.issuer_type='platform' THEN pa.account ELSE ta.account END AS issuer_account,
 			c.batch_id, b.name AS batch_name, c.status,
@@ -768,6 +811,16 @@ func (s *server) redemptionCodes(w http.ResponseWriter, r *http.Request, scopeID
 	}
 	if items == nil {
 		items = []map[string]any{}
+	}
+	for _, item := range items {
+		cipherText, _ := item["code_cipher"].([]byte)
+		delete(item, "code_cipher")
+		item["code"] = item["code_hint"]
+		if item["status"] == "unused" {
+			if plain, err := s.decryptCode(cipherText); err == nil {
+				item["code"] = plain
+			}
+		}
 	}
 	reply(w, 200, map[string]any{"items": items, "total": total, "page": page, "page_size": pageSize})
 }

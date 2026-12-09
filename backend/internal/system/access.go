@@ -147,12 +147,12 @@ func BindAdminRole(ctx context.Context, db *gorm.DB, scope Scope, adminType stri
 	return db.WithContext(ctx).Exec(`INSERT IGNORE INTO sys_admin_role (scope_type,scope_id,admin_type,admin_id,role_id) VALUES (?,?,?,?,?)`, scope.Type, scope.ID, adminType, adminID, role.ID).Error
 }
 
-func ListRoles(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[Role], error) {
+func ListRoles(ctx context.Context, db *gorm.DB, scope Scope, search string, number, size int) (Page[Role], error) {
 	q := scopeQuery(db.WithContext(ctx), "sys_role", scope)
 	if search != "" {
 		q = q.Where("code LIKE ? OR name LIKE ?", "%"+search+"%", "%"+search+"%")
 	}
-	result, err := page[Role](q, "id,code,name,description,status", "id DESC", number)
+	result, err := page[Role](q, "id,code,name,description,status", "id DESC", number, size)
 	if err != nil {
 		return result, err
 	}
@@ -275,12 +275,12 @@ func SaveRole(ctx context.Context, db *gorm.DB, scope Scope, id int64, in RoleIn
 
 const menuColumns = "id,parent_id,menu_key AS `key`,name,route_path,icon,permission,menu_type,sort,visible,status"
 
-func ListMenus(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[Menu], error) {
+func ListMenus(ctx context.Context, db *gorm.DB, scope Scope, search string, number, size int) (Page[Menu], error) {
 	q := scopeQuery(db.WithContext(ctx), "sys_menu", scope)
 	if search != "" {
 		q = q.Where("menu_key LIKE ? OR name LIKE ?", "%"+search+"%", "%"+search+"%")
 	}
-	return page[Menu](q, menuColumns, "sort,id", number)
+	return page[Menu](q, menuColumns, "sort,id", number, size)
 }
 
 func SaveMenu(ctx context.Context, db *gorm.DB, scope Scope, id int64, in MenuInput) error {

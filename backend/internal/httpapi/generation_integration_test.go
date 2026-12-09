@@ -60,7 +60,7 @@ func TestImageSubmissionReservesBothBalancesAndIsIdempotent(t *testing.T) {
  SELECT tenant_id,user_id,plan_id,'grant','second-grant',UTC_TIMESTAMP(6)
  FROM user_membership WHERE tenant_id=? AND user_id=?`, site.ID, user.ID)
 	must(t, err)
-	token, err := identity.Login(ctx, db, settings.TokenKey, site.ID, "buyer@test.com", "integration-pass")
+	token, _, err := identity.Login(ctx, db, settings.TokenKey, site.ID, "buyer@test.com", "integration-pass", identity.ClientInfo{IP: "127.0.0.1", UserAgent: "integration-test"})
 	must(t, err)
 	_, err = pool.Exec("UPDATE tenant SET available_points=20 WHERE id=?", site.ID)
 	must(t, err)

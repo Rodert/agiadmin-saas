@@ -15,7 +15,15 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const PageSize = 20
+const DefaultPageSize = 20
+const MaxPageSize = 200
+
+func normalizePageSize(size int) int {
+	if size < 1 || size > MaxPageSize {
+		return DefaultPageSize
+	}
+	return size
+}
 
 type Overview struct {
 	Tenants int64 `json:"tenants"`
@@ -56,20 +64,26 @@ type AccountRow struct {
 }
 
 type Page[T any] struct {
-	Items []T   `json:"items"`
-	Total int64 `json:"total"`
+	Items    []T   `json:"items"`
+	Total    int64 `json:"total"`
+	Page     int   `json:"page"`
+	PageSize int   `json:"page_size"`
 }
 
-func page[T any](query *gorm.DB, columns, order string, number int) (Page[T], error) {
-	result := Page[T]{Items: []T{}}
+func page[T any](query *gorm.DB, columns, order string, number, size int) (Page[T], error) {
+	if number < 1 {
+		number = 1
+	}
+	size = normalizePageSize(size)
+	result := Page[T]{Items: []T{}, Page: number, PageSize: size}
 	if err := query.Count(&result.Total).Error; err != nil {
 		return result, err
 	}
-	err := query.Select(columns).Order(order).Offset((number - 1) * PageSize).Limit(PageSize).Scan(&result.Items).Error
+	err := query.Select(columns).Order(order).Offset((number - 1) * size).Limit(size).Scan(&result.Items).Error
 	return result, err
 }
 
-func Tenants(ctx context.Context, db *gorm.DB, search string, number int) (Page[TenantRow], error) {
+func Tenants(ctx context.Context, db *gorm.DB, search string, number, size int) (Page[TenantRow], error) {
 	q := db.WithContext(ctx).Table("tenant t").Joins("LEFT JOIN tenant_app a ON a.tenant_id=t.id AND a.app_code='image'")
 	if search != "" {
 		q = q.Where("INSTR(t.sn,?)>0 OR INSTR(t.name,?)>0", search, search)
@@ -80,7 +94,7 @@ func Tenants(ctx context.Context, db *gorm.DB, search string, number int) (Page[
       ELSE 'unbound' END AS domain_status,
  COALESCE((SELECT d.normalized_host FROM tenant_domain d WHERE d.id=t.primary_domain_id AND d.status='active'),
           (SELECT d.normalized_host FROM tenant_domain d WHERE d.tenant_id=t.id AND d.status='active' ORDER BY d.id LIMIT 1),
-          '') AS primary_host`, "t.id DESC", number)
+          '') AS primary_host`, "t.id DESC", number, size)
 }
 
 func administrators(db *gorm.DB, site int64) *gorm.DB {
@@ -90,7 +104,7 @@ func administrators(db *gorm.DB, site int64) *gorm.DB {
 	return db.Table("tenant_admin").Where("tenant_id=?", site)
 }
 
-func Accounts(ctx context.Context, db *gorm.DB, site int64, admins bool, search string, number int) (Page[AccountRow], error) {
+func Accounts(ctx context.Context, db *gorm.DB, site int64, admins bool, search string, number, size int) (Page[AccountRow], error) {
 	q := db.WithContext(ctx)
 	columns := "id,account,status,role"
 	if admins {
@@ -105,7 +119,7 @@ func Accounts(ctx context.Context, db *gorm.DB, site int64, admins bool, search 
 	if search != "" {
 		q = q.Where("INSTR(account,?)>0", search)
 	}
-	return page[AccountRow](q, columns, "id DESC", number)
+	return page[AccountRow](q, columns, "id DESC", number, size)
 }
 
 func AddAdmin(ctx context.Context, db *gorm.DB, site int64, account, password, role string, access system.Access) error {
@@ -306,12 +320,22 @@ func ChangePassword(ctx context.Context, db *gorm.DB, site, id int64, old, next 
 	if err != nil {
 		return err
 	}
-	change := q().Where("password_hash=?", row.PasswordHash).Updates(map[string]any{"password_hash": string(hash), "must_change_password": false})
-	if change.Error != nil {
-		return change.Error
-	}
-	if change.RowsAffected != 1 {
-		return identity.ErrInvalid
-	}
-	return nil
+	// Password update and revoking every existing session of this admin
+	// happen in one transaction, scoped to exactly this admin identity:
+	// a tenant admin change must never revoke a platform admin session
+	// that happens to share the numeric id (and vice versa).
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		change := administrators(tx, site).Where("id=? AND status='active' AND password_hash=?", id, row.PasswordHash).
+			Updates(map[string]any{"password_hash": string(hash), "must_change_password": false})
+		if change.Error != nil {
+			return change.Error
+		}
+		if change.RowsAffected != 1 {
+			return identity.ErrInvalid
+		}
+		if site > 0 {
+			return tx.Exec("UPDATE auth_session SET revoked_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND principal_type='tenant_admin' AND principal_id=? AND revoked_at IS NULL", site, id).Error
+		}
+		return tx.Exec("UPDATE auth_session SET revoked_at=UTC_TIMESTAMP(6) WHERE tenant_id IS NULL AND principal_type='platform_admin' AND principal_id=? AND revoked_at IS NULL", id).Error
+	})
 }

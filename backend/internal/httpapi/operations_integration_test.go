@@ -65,7 +65,7 @@ func TestOperatingRules(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.RemoteAddr = "test-" + tag + ":80"
 		if login != "" {
-			r.SetBasicAuth(login, pass)
+			r.Header.Set("Authorization", "Bearer "+adminToken(t, api, host, login, pass, r.RemoteAddr))
 		}
 		if token != "" {
 			r.Header.Set("Authorization", "Bearer "+token)
@@ -84,16 +84,16 @@ func TestOperatingRules(t *testing.T) {
 	if body := call("GET", fh, "/v1/admin/tenant/menu", "", "owner", "", 403); !strings.Contains(string(body), "must_change_password") {
 		t.Fatalf("expected must_change_password, got %s", body)
 	}
-	if body := call("PUT", fh, "/v1/admin/security", `{"password":"`+pass+`"}`, "owner", "", 400); !strings.Contains(string(body), "password_unchanged") {
+	if body := call("PUT", fh, "/v1/admin/security", `{"current_password":"`+pass+`","password":"`+pass+`"}`, "owner", "", 400); !strings.Contains(string(body), "password_unchanged") {
 		t.Fatalf("expected password_unchanged, got %s", body)
 	}
-	call("PUT", fh, "/v1/admin/security", `{"password":"`+pass+`-changed"}`, "owner", "", 204)
+	call("PUT", fh, "/v1/admin/security", `{"current_password":"`+pass+`","password":"`+pass+`-changed"}`, "owner", "", 204)
 	call("GET", fh, "/v1/admin/tenant/menu", "", "owner", "", 401)
 	{
 		r := httptest.NewRequest("GET", "/v1/admin/tenant/menu", nil)
 		r.Host = fh
 		r.RemoteAddr = "test-" + tag + ":80"
-		r.SetBasicAuth("owner", pass+"-changed")
+		r.Header.Set("Authorization", "Bearer "+adminToken(t, api, fh, "owner", pass+"-changed", r.RemoteAddr))
 		w := httptest.NewRecorder()
 		api.ServeHTTP(w, r)
 		if w.Code != 200 {
@@ -119,6 +119,15 @@ func TestOperatingRules(t *testing.T) {
 	call("GET", ph, tenantMenu, "", account, "", 404)
 	has(call("GET", ph, platformMenu, "", account, "", 200), "pricing", true)
 	has(call("GET", ph, fmt.Sprintf("/t/%d/v1/admin/entry", a.ID), "", "", "", 200), `"scope":"tenant"`, true)
+	// Scope isolation: tenant token cannot get platform menu/APIs or cross
+	// into another tenant; platform token cannot enter a tenant scope.
+	tenantToken := adminToken(t, api, ah, "owner", pass, "test-"+tag+":80")
+	platformToken := adminToken(t, api, ph, account, pass, "test-"+tag+":80")
+	call("GET", ph, platformMenu, "", "", tenantToken, 403)
+	call("GET", ph, "/v1/admin/tenants", "", "", tenantToken, 403)
+	call("GET", bh, tenantMenu, "", "", tenantToken, 403)
+	call("GET", ah, tenantMenu, "", "", platformToken, 403)
+	call("GET", ah, "/v1/admin/overview", "", "", platformToken, 403)
 	menu := call("GET", ah, tenantMenu, "", "owner", "", 200)
 	has(menu, "refund-contact", true)
 	has(menu, "image-prices", false)
@@ -149,7 +158,7 @@ func TestOperatingRules(t *testing.T) {
 	call("PUT", ph, "/v1/admin/refund-contact", "{}", "owner", "", 401)
 	ua, err := identity.Register(ctx, db, a.ID, "customer@test.com", pass)
 	must(t, err)
-	token, err := identity.Login(ctx, db, settings.TokenKey, a.ID, "customer@test.com", pass)
+	token, _, err := identity.Login(ctx, db, settings.TokenKey, a.ID, "customer@test.com", pass, identity.ClientInfo{IP: "127.0.0.1", UserAgent: "integration-test"})
 	must(t, err)
 	// A normal adjustment may spend the available amount, but cannot create debt.
 	adjustPath := fmt.Sprintf("/v1/admin/users/%d/points/adjust", ua.ID)
@@ -190,7 +199,7 @@ func TestOperatingRules(t *testing.T) {
 	call("GET", ah, "/v1/me", "", "", token, 401)
 	call("PUT", ah, userPath, `{"status":"active"}`, "owner", "", 204)
 	call("GET", ah, "/v1/me", "", "", token, 401)
-	token, err = identity.Login(ctx, db, settings.TokenKey, a.ID, "customer@test.com", pass)
+	token, _, err = identity.Login(ctx, db, settings.TokenKey, a.ID, "customer@test.com", pass, identity.ClientInfo{IP: "127.0.0.1", UserAgent: "integration-test"})
 	must(t, err)
 	call("POST", ah, "/v1/admin/admins", `{"account":"reader","password":"test-owner-password","role":"viewer"}`, "owner", "", 204)
 	has(call("GET", ah, tenantMenu, "", "reader", "", 403), "must_change_password", true)

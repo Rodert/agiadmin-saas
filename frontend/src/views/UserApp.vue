@@ -30,6 +30,11 @@ const me = ref(null)
 const points = ref(null)
 const booting = ref(true)
 const banner = ref('')
+const showPassword = ref(false)
+const currentPassword = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const passwordBusy = ref(false)
 const active = ref(tabs.some(t => t.key === location.hash.slice(1)) ? location.hash.slice(1) : 'chat')
 
 const siteName = computed(() => site.value?.name || 'AI 助手')
@@ -98,8 +103,33 @@ async function logout() {
   points.value = null
 }
 
+async function changePassword() {
+  if (newPassword.value !== confirmPassword.value) { banner.value = '两次输入的新密码不一致。'; return }
+  passwordBusy.value = true
+  try {
+    await request('/v1/change-password', { method: 'POST', body: { current_password: currentPassword.value, password: newPassword.value } })
+    // Server revoked every session; clear locally and ask to log in again.
+    clearToken(); me.value = null; points.value = null; showPassword.value = false
+    currentPassword.value = ''; newPassword.value = ''; confirmPassword.value = ''
+    banner.value = '密码已修改，请用新密码重新登录。'
+  } catch (e) { banner.value = e.message } finally { passwordBusy.value = false }
+}
+function onSessionChanged() {
+  // Another tab signed out or in: mirror it here.
+  if (!getToken()) { me.value = null; points.value = null; return }
+  afterLogin()
+}
+let validateTimer = null
+async function validateSession() {
+  if (!me.value || document.hidden) return
+  try { await loadMe() } catch { /* 401 already handled via event */ }
+}
 onMounted(async () => {
   window.addEventListener('agi-user-unauthorized', onUnauthorized)
+  window.addEventListener('agi-user-session-changed', onSessionChanged)
+  window.addEventListener('focus', validateSession)
+  document.addEventListener('visibilitychange', validateSession)
+  validateTimer = setInterval(validateSession, 60000)
   await loadSite()
   if (getToken()) {
     try {
@@ -113,7 +143,13 @@ onMounted(async () => {
   }
   booting.value = false
 })
-onBeforeUnmount(() => window.removeEventListener('agi-user-unauthorized', onUnauthorized))
+onBeforeUnmount(() => {
+  window.removeEventListener('agi-user-unauthorized', onUnauthorized)
+  window.removeEventListener('agi-user-session-changed', onSessionChanged)
+  window.removeEventListener('focus', validateSession)
+  document.removeEventListener('visibilitychange', validateSession)
+  clearInterval(validateTimer)
+})
 </script>
 
 <template>
@@ -130,10 +166,17 @@ onBeforeUnmount(() => window.removeEventListener('agi-user-unauthorized', onUnau
           积分 <strong>{{ fmtPoints(points?.available_points) }}</strong>
         </button>
         <span class="u-account" :title="account">{{ account }}</span>
+        <button class="u-btn small" type="button" @click="showPassword = !showPassword">修改密码</button>
         <button class="u-btn small" type="button" @click="logout">退出</button>
       </template>
     </header>
 
+    <form v-if="me && showPassword" class="u-banner" style="margin: 16px clamp(16px, 4vw, 40px) 0" @submit.prevent="changePassword">
+      <input v-model="currentPassword" class="u-input" type="password" required autocomplete="current-password" placeholder="当前密码" />
+      <input v-model="newPassword" class="u-input" type="password" required minlength="8" maxlength="72" autocomplete="new-password" placeholder="新密码（8–72 位）" />
+      <input v-model="confirmPassword" class="u-input" type="password" required autocomplete="new-password" placeholder="确认新密码" />
+      <button class="u-btn small primary" type="submit" :disabled="passwordBusy">保存并重新登录</button>
+    </form>
     <p v-if="siteError" class="u-banner" role="alert" style="margin: 16px clamp(16px, 4vw, 40px) 0">
       <span>{{ siteError }}</span>
       <button class="u-btn small" type="button" @click="loadSite">重试</button>
