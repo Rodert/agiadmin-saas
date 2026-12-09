@@ -294,6 +294,9 @@ func (s *server) createCodes(w http.ResponseWriter, r *http.Request, scopeID int
 	if !s.decode(w, r, &in) {
 		return
 	}
+	// Points must belong to a tenant: platform admins must pick one
+	// (tenant_id required), tenant admins issue for their own tenant.
+	// There is no tenant-less platform code.
 	tenantID := scopeID
 	issuer := "tenant"
 	if scopeID == 0 {

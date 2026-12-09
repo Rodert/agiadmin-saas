@@ -31,8 +31,8 @@ function onTenantChange(selected) {
   load()
 }
 
-async function run(action, needTenant = true) {
-  if (platform.value && needTenant && !tenantId.value) {
+async function run(action) {
+  if (platform.value && !tenantId.value) {
     message.value = '请先选择租户。'
     failed.value = true
     return
@@ -52,12 +52,12 @@ const supply = () => run(() => management(`tenants/${tenantId.value}/supply-purc
   { amount_minor: Number(amount.value), points: points.value, proof_ref: proof.value, currency: 'CNY' }))
 const annual = () => run(() => management(`tenants/${tenantId.value}/annual-fees`, 'POST',
   { amount_minor: Number(amount.value), years: 1, proof_ref: proof.value, currency: 'CNY' }))
-// 平台不选租户时生成平台兑换码（tenant_id=0）；选了租户则只在该租户站点可用。
+// 兑换码必须归属租户：平台后台必选租户，租户后台自动归属本租户。
 const makeCodes = () => run(async () => {
   const result = await management('redemption-batches', 'POST',
-    { tenant_id: Number(tenantId.value) || 0, points: codePoints.value, count: Number(codeCount.value), name: 'batch' })
+    { tenant_id: Number(tenantId.value), points: codePoints.value, count: Number(codeCount.value), name: 'batch' })
   codes.value = result.codes || []
-}, false)
+})
 
 async function copyCodes() {
   try { await navigator.clipboard.writeText(codes.value.join('\n')); message.value = '兑换码已复制。'; failed.value = false }
@@ -71,8 +71,8 @@ onMounted(load)
     <h2>商业运营</h2>
     <p v-if="summary">供货积分 {{ summary.supply_points }} · 充值订单 {{ summary.recharge_orders }} · 待审提现 {{ summary.pending_withdrawals }}</p>
     <div class="form-grid">
-      <label v-if="platform">租户（上分 / 年费 / 兑换码共用）
-        <TenantSelect v-model="tenantId" allow-empty="不选租户（仅生成平台兑换码）" @change="onTenantChange" />
+      <label v-if="platform">租户（上分 / 年费 / 兑换码共用，必选）
+        <TenantSelect v-model="tenantId" placeholder="请选择租户（必选）" @change="onTenantChange" />
       </label>
       <label>金额（分）<ElInput v-model="amount" inputmode="numeric" /></label>
       <label>供货积分<ElInput v-model="points" inputmode="decimal" /></label>
@@ -80,8 +80,8 @@ onMounted(load)
     </div>
     <p v-if="platform && tenant" class="muted">当前租户：{{ tenant.name }}（{{ tenant.sn }}）</p>
     <div class="actions">
-      <ElButton v-if="platform" type="primary" :loading="busy" @click="supply">手动上供货积分</ElButton>
-      <ElButton v-if="platform" :loading="busy" @click="annual">登记一年期平台费</ElButton>
+      <ElButton v-if="platform" type="primary" :loading="busy" :disabled="!tenantId" @click="supply">手动上供货积分</ElButton>
+      <ElButton v-if="platform" :loading="busy" :disabled="!tenantId" @click="annual">登记一年期平台费</ElButton>
       <ElButton @click="load">刷新</ElButton>
     </div>
     <h3>兑换码</h3>
@@ -90,7 +90,7 @@ onMounted(load)
       <label>数量<ElInput v-model="codeCount" inputmode="numeric" /></label>
     </div>
     <div class="actions">
-      <ElButton type="primary" :loading="busy" @click="makeCodes">生成兑换码</ElButton>
+      <ElButton type="primary" :loading="busy" :disabled="platform && !tenantId" @click="makeCodes">生成兑换码</ElButton>
       <ElButton v-if="codes.length" @click="copyCodes">复制兑换码</ElButton>
     </div>
     <pre v-if="codes.length">{{ codes.join('\n') }}</pre>
