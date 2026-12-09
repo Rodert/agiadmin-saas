@@ -110,3 +110,26 @@ go test -p 1 -tags integration -count=1 ./...
 ```
 
 当前已完成平台与租户隔离、用户会话、两级分组角色菜单、商业运营（租户自收、兑换码、分销提现、付费会员、财务调整）、模型网关与按量/按张计价、任务受理与双边积分预占结算、Worker 重试/死信。部门、岗位、公告、字典、代码生成等非核心通用后台已删除。当前前端交付平台后台、租户后台和 PC/H5 用户端（`/app`）；小程序和手机端暂缓。真实商户、模型密钥、OSS 与域名需在部署环境配置后联调。
+
+## 发布与镜像
+
+镜像发布到 GitHub 镜像仓库（GHCR），均为 linux/amd64 + linux/arm64 多架构：
+
+- 后端：`ghcr.io/rodert/agiadmin-saas-backend`
+- 前端：`ghcr.io/rodert/agiadmin-saas-frontend`
+
+**测试镜像**：现在是测试阶段，`main` 每次提交或合并自动构建测试镜像，标签为 `test`（滚动最新）和 `test-<日期>-<短SHA>`（可追溯），不占用正式版本号。本地测试用测试版 compose，每次拉取最新测试镜像：`docker compose -f compose.test.yaml up -d`。默认 `compose.yaml` 是正式版，拉 `latest` 正式镜像（或 `IMAGE_TAG=v<版本号>` 指定版本）；想本地构建用 `docker compose up -d --build`。
+
+**正式镜像**：推送 `v*` 版本 tag 时构建正式镜像，标签为该版本号和 `latest`。起始版本号由项目负责人确定，之后每次正式发布在上一版本号上 patch +1，打 tag 时确定，例如：
+
+```sh
+git tag v<起始版本>
+git push origin v<起始版本>
+```
+
+正式部署用默认 compose：`docker compose up -d`（`latest`），或指定版本 `IMAGE_TAG=v<版本号> docker compose up -d`。手动拉取：
+
+```sh
+docker pull ghcr.io/rodert/agiadmin-saas-backend:test
+docker pull ghcr.io/rodert/agiadmin-saas-frontend:test
+```
