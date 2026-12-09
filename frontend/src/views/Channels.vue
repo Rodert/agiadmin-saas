@@ -187,9 +187,9 @@ async function fetchModels(channel) {
       const display = typeof item === 'string' ? item : (item.model && item.model !== upstream ? item.model : upstream)
       return {
         upstream_model: upstream, model: display,
-        // Already on THIS channel: pre-unchecked. The same model on another
-        // channel is a second route, not a conflict.
-        selected: !importedKeys.value.has(upstream),
+        // Fetching only lists models; nothing is pre-selected or imported
+        // until the user checks rows and confirms the import.
+        selected: false,
         app_code: defaults.value.app_code,
         supply: defaults.value.supply, retail: defaults.value.retail,
         priority: defaults.value.priority, weight: defaults.value.weight,
@@ -213,7 +213,12 @@ function applyDefaults() {
     retail_prices: { ...defaults.value.retail_prices }, supply_prices: { ...defaults.value.supply_prices },
   })
 }
-const setAllVisible = (value) => visibleFetched.value.forEach(row => { row.selected = value })
+const setAllVisible = (value) => visibleFetched.value.forEach(row => {
+  if (!importedKeys.value.has(row.upstream_model)) row.selected = value
+})
+const invertVisible = () => visibleFetched.value.forEach(row => {
+  if (!importedKeys.value.has(row.upstream_model)) row.selected = !row.selected
+})
 
 const pricePattern = /^[0-9]{1,16}([.][0-9]{1,4})?$/
 async function importModels() {
@@ -403,8 +408,9 @@ onMounted(() => loadChannels(false))
     <div class="import-tools">
       <ElInput v-model="fetchQuery" placeholder="搜索模型名" clearable aria-label="搜索模型名" />
       <ElButton @click="setAllVisible(true)">全选当前</ElButton>
+      <ElButton @click="invertVisible">反选当前</ElButton>
       <ElButton @click="setAllVisible(false)">取消全选</ElButton>
-      <span class="muted">已选 {{ chosen.length }} / {{ fetched.length }}</span>
+      <span class="muted">已选 {{ chosen.length }} / {{ fetched.length }}，勾选后点确认导入才会写入模型路由</span>
     </div>
     <div class="defaults">
       <label>默认应用<select v-model="defaults.app_code" class="field-select" @change="fixBillingMode(defaults)">
@@ -429,7 +435,7 @@ onMounted(() => loadChannels(false))
         <thead><tr><th></th><th>对外模型名（可改）</th><th>上游模型名（原名）</th><th>应用</th><th>计费模式</th><th>供货价</th><th>零售价</th><th>优先级</th><th>权重</th></tr></thead>
         <tbody>
           <tr v-for="row in visibleFetched" :key="row.upstream_model">
-            <td><input v-model="row.selected" type="checkbox" :aria-label="'导入 ' + row.upstream_model" /></td>
+            <td><input v-model="row.selected" type="checkbox" :disabled="importedKeys.has(row.upstream_model)" :aria-label="'导入 ' + row.upstream_model" /></td>
             <td><ElInput v-model="row.model" :disabled="!row.selected" /></td>
             <td class="key">{{ row.upstream_model }}
               <span v-if="importedKeys.has(row.upstream_model)" class="tag tag-unbound">本渠道已导入</span></td>
@@ -449,7 +455,7 @@ onMounted(() => loadChannels(false))
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <div class="actions">
       <ElButton :disabled="busy" @click="importDialog = false">取消</ElButton>
-      <ElButton type="primary" :loading="busy" :disabled="!chosen.length" @click="importModels">批量导入 {{ chosen.length }} 个模型</ElButton>
+      <ElButton type="primary" :loading="busy" :disabled="!chosen.length" @click="importModels">确认导入 {{ chosen.length }} 个模型</ElButton>
     </div>
   </ElDialog>
 
