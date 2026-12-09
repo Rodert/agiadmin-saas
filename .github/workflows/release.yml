@@ -2,6 +2,7 @@ name: Release
 
 # 测试镜像：main 每次提交/合并自动构建，标签 test + test-<日期>-<短SHA>，不打正式版本。
 # 正式镜像：推送 v* 版本 tag 时构建，标签为该版本号 + latest。
+# 后端、前端两个镜像用 matrix 并行构建，互不等待；每个镜像含 amd64+arm64。
 on:
   push:
     branches: [main]
@@ -14,6 +15,16 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            image: ghcr.io/rodert/agiadmin-saas-backend
+          - name: frontend
+            context: ./frontend
+            image: ghcr.io/rodert/agiadmin-saas-frontend
     steps:
       - uses: actions/checkout@v4
 
@@ -38,22 +49,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push backend image
+      - name: Build and push ${{ matrix.name }} image
         uses: docker/build-push-action@v6
         with:
-          context: ./backend
+          context: ${{ matrix.context }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/rodert/agiadmin-saas-backend:${{ steps.tags.outputs.extra }}
-            ghcr.io/rodert/agiadmin-saas-backend:${{ steps.tags.outputs.version }}
-
-      - name: Build and push frontend image
-        uses: docker/build-push-action@v6
-        with:
-          context: ./frontend
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/rodert/agiadmin-saas-frontend:${{ steps.tags.outputs.extra }}
-            ghcr.io/rodert/agiadmin-saas-frontend:${{ steps.tags.outputs.version }}
+            ${{ matrix.image }}:${{ steps.tags.outputs.extra }}
+            ${{ matrix.image }}:${{ steps.tags.outputs.version }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
