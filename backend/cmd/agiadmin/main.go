@@ -209,6 +209,11 @@ func seedDemo(ctx context.Context, db *gorm.DB) error {
 		if _, err := tenant.Create(ctx, db, "demo", "演示站", "admin", password); err != nil {
 			return err
 		}
+		// Demo supply points so chat/image work out of the box; only on
+		// first creation, restarts never refill.
+		if err := db.WithContext(ctx).Exec("UPDATE tenant SET available_points=100000 WHERE sn='demo'").Error; err != nil {
+			return err
+		}
 	}
 	if err := app.EnableImage(ctx, db, "demo"); err != nil {
 		return err

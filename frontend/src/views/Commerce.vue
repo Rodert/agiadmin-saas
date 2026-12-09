@@ -51,6 +51,22 @@ const supply = () => run(() => management(`tenants/${tenantId.value}/supply-purc
 const annual = () => run(() => management(`tenants/${tenantId.value}/annual-fees`, 'POST',
   { amount_minor: Number(amount.value), years: 1, proof_ref: proof.value, currency: 'CNY' }))
 
+// Tenant-side commercial config: recharge packages, payment merchant and
+// membership plans (previously API-only, tenants could not configure them).
+const pkg = ref({ code: '', price: '', points: '' })
+const merchant = ref({ channel: 'epay', merchantNo: '', name: '', gateway: '', appId: '', credential: '', paymentKey: '' })
+const plan = ref({ code: '', name: '', price: '', days: '', apps: 'chat,image' })
+const savePackage = () => run(() => management('recharge-packages', 'POST',
+  { package_code: pkg.value.code, price_minor: Number(pkg.value.price), grant_points: pkg.value.points }))
+const saveMerchant = () => run(() => management('payment-merchants', 'POST',
+  { channel: merchant.value.channel, merchant_no: merchant.value.merchantNo, name: merchant.value.name,
+    gateway_url: merchant.value.gateway, app_id: merchant.value.appId,
+    credential_ref: merchant.value.credential, payment_key: merchant.value.paymentKey, currency: 'CNY' }))
+const savePlan = () => run(() => management('membership-plans', 'POST',
+  { plan_code: plan.value.code, name: plan.value.name, sale_price_minor: Number(plan.value.price),
+    duration_days: plan.value.days ? Number(plan.value.days) : null,
+    apps: plan.value.apps.split(',').map(s => s.trim()).filter(Boolean) }))
+
 onMounted(load)
 </script>
 <template>
@@ -71,6 +87,35 @@ onMounted(load)
       <ElButton v-if="platform" :loading="busy" :disabled="!tenantId" @click="annual">登记一年期平台费</ElButton>
       <ElButton @click="load">刷新</ElButton>
     </div>
+    <template v-if="!platform">
+      <h3>充值套餐</h3>
+      <div class="form-grid">
+        <label>套餐编码<ElInput v-model="pkg.code" /></label>
+        <label>价格（分）<ElInput v-model="pkg.price" inputmode="numeric" /></label>
+        <label>赠送积分<ElInput v-model="pkg.points" inputmode="decimal" /></label>
+      </div>
+      <div class="actions"><ElButton type="primary" :loading="busy" @click="savePackage">保存充值套餐</ElButton></div>
+      <h3>收款商户</h3>
+      <div class="form-grid">
+        <label>渠道（epay/alipay/wechat）<ElInput v-model="merchant.channel" /></label>
+        <label>商户号<ElInput v-model="merchant.merchantNo" /></label>
+        <label>商户名称<ElInput v-model="merchant.name" /></label>
+        <label>网关地址<ElInput v-model="merchant.gateway" /></label>
+        <label>AppID<ElInput v-model="merchant.appId" /></label>
+        <label>商户密钥<ElInput v-model="merchant.credential" type="password" show-password /></label>
+        <label>支付标识 payment_key<ElInput v-model="merchant.paymentKey" /></label>
+      </div>
+      <div class="actions"><ElButton type="primary" :loading="busy" @click="saveMerchant">保存收款商户</ElButton></div>
+      <h3>会员计划</h3>
+      <div class="form-grid">
+        <label>计划编码<ElInput v-model="plan.code" /></label>
+        <label>计划名称<ElInput v-model="plan.name" /></label>
+        <label>售价（分）<ElInput v-model="plan.price" inputmode="numeric" /></label>
+        <label>时长天数（空=长期）<ElInput v-model="plan.days" inputmode="numeric" /></label>
+        <label>包含应用（chat,image）<ElInput v-model="plan.apps" /></label>
+      </div>
+      <div class="actions"><ElButton type="primary" :loading="busy" @click="savePlan">保存会员计划</ElButton></div>
+    </template>
     <p v-if="message" role="status" :class="{ error: failed }">{{ message }}</p>
   </section>
 </template>

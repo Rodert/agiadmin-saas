@@ -98,6 +98,12 @@ func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string
 		if err := tx.Exec("INSERT INTO tenant_app (tenant_id,app_code,granted,enabled) VALUES (?,'chat',1,1),(?,'image',0,0)", site.ID, site.ID).Error; err != nil {
 			return err
 		}
+		// Chat is granted by default, so the free plan must include it or
+		// registered users cannot chat out of the box.
+		if err := tx.Exec(`INSERT INTO membership_plan_app (tenant_id,plan_id,app_code,entitlement)
+		 SELECT tenant_id,id,'chat',JSON_OBJECT() FROM membership_plan WHERE tenant_id=? AND is_default=1`, site.ID).Error; err != nil {
+			return err
+		}
 		if err := tx.Exec("INSERT INTO distribution_config (tenant_id) VALUES (?)", site.ID).Error; err != nil {
 			return err
 		}

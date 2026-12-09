@@ -93,13 +93,13 @@ func TestTenantBoundary(t *testing.T) {
 	request("GET", hostB, "/v1/me", "", login.Token, 401)
 	var me struct{ Apps []string }
 	must(t, json.Unmarshal(request("GET", hostA, "/v1/me", "", login.Token, 200), &me))
-	if me.Apps == nil || len(me.Apps) != 0 {
-		t.Fatal("free membership should initially have an empty application list")
+	if len(me.Apps) != 1 || me.Apps[0] != "chat" {
+		t.Fatal("free membership should include chat by default")
 	}
 	must(t, app.EnableImage(ctx, db, siteA.SN))
 	must(t, app.EnableImage(ctx, db, siteA.SN))
 	must(t, json.Unmarshal(request("GET", hostA, "/v1/me", "", login.Token, 200), &me))
-	if len(me.Apps) != 1 || me.Apps[0] != "image" {
+	if len(me.Apps) != 2 || me.Apps[0] != "chat" || me.Apps[1] != "image" {
 		t.Fatal("missing explicit application grant")
 	}
 	must(t, db.Exec("UPDATE user SET available_points=-2 WHERE tenant_id=? AND id=?", siteA.ID, userA.ID).Error)

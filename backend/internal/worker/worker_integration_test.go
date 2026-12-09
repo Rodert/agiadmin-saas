@@ -93,14 +93,14 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Edit the catalogue after acceptance. Only subsequently submitted tasks use it.
-	if _, err := modelhub.SaveSpec(ctx, db, channelRow.ID, specID, modelhub.SpecInput{SpecCode: "test", AppCode: "image", Model: "next-model", MeterUnit: "call", Cost: "1", CostUnit: "points", DefaultSupply: "2", DefaultRetail: "4", MaxQuantity: 1, Status: "active"}); err != nil {
+	if _, err := modelhub.SaveSpec(ctx, db, channelRow.ID, specID, modelhub.SpecInput{SpecCode: "test", AppCode: "image", Model: "next-model", MeterUnit: "call", Cost: "1", CostUnit: "points", DefaultSupply: "2", DefaultRetail: "4", MaxQuantity: 1, Status: "active", BillingMode: "per_image"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := modelhub.SaveChannel(ctx, db, channelRow.ID, modelhub.ChannelInput{Code: "worker-" + tag, ProviderType: "next-provider", Endpoint: "demo://next", SecretRef: "next-key", Status: "active"}); err != nil {
+	if _, err := modelhub.SaveChannel(ctx, db, channelRow.ID, modelhub.ChannelInput{Code: "worker-" + tag, ProviderType: "openai", Endpoint: "demo://next", SecretRef: "next-key", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	oldProvider := &recordingProvider{kind: "demo"}
-	nextProvider := &recordingProvider{kind: "next-provider"}
+	nextProvider := &recordingProvider{kind: "openai"}
 	runner := Runner{DB: db, Providers: provider.NewRegistry(oldProvider, nextProvider), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	processed, err := runner.ProcessOnce(ctx)
 	if err != nil {
