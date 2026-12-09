@@ -40,11 +40,11 @@ func main() {
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if len(args) == 0 {
-		return errors.New("usage: agiadmin migrate | serve | worker | create-tenant | create-platform-admin | enable-image")
+		return errors.New("usage: agiadmin migrate | serve | worker | create-tenant | create-platform-admin | enable-image | seed-demo")
 	}
 	cmd := args[0]
 	switch cmd {
-	case "migrate", "serve", "worker", "create-tenant", "create-platform-admin", "enable-image":
+	case "migrate", "serve", "worker", "create-tenant", "create-platform-admin", "enable-image", "seed-demo":
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
@@ -121,6 +121,14 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		logger.Info("image_access_granted", "tenant", *sn)
 		return nil
 	}
+
+	if cmd == "seed-demo" {
+		if err := seedDemo(ctx, db); err != nil {
+			return err
+		}
+		logger.Info("demo_seeded", "platform_admin", "admin", "tenant", "demo", "tenant_admin", "admin")
+		return nil
+	}
 	if cmd == "worker" {
 		logger.Info("worker_started")
 		runner := worker.Runner{DB: db, Providers: provider.NewRegistry(provider.NewDemoProvider(), provider.NewModelGateAdapter("openai"), provider.NewModelGateAdapter("grok"), provider.NewModelGateAdapter("claude"), provider.NewModelGateAdapter("deepseek")), Log: logger}
@@ -160,4 +168,79 @@ func serve(ctx context.Context, db *gorm.DB, logger *slog.Logger) error {
 		defer cancel()
 		return server.Shutdown(deadline)
 	}
+}
+
+// seedDemo idempotently creates the fixed initial accounts and demo data used
+// by the default Docker Compose stack. Existing accounts are left untouched,
+// so a password changed on first login is never reset by a restart.
+func seedDemo(ctx context.Context, db *gorm.DB) error {
+	password := os.Getenv("INITIAL_ADMIN_PASSWORD")
+	if password == "" {
+		password = "admin123456"
+	}
+	var admins int64
+	if err := db.WithContext(ctx).Table("platform_admin").Where("account=?", "admin").Count(&admins).Error; err != nil {
+		return err
+	}
+	if admins == 0 {
+		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("INSERT INTO platform_admin (account,password_hash,must_change_password,role) VALUES ('admin',?,1,'owner')", string(hash)).Error; err != nil {
+				return err
+			}
+			var row struct{ ID int64 }
+			if err := tx.Table("platform_admin").Select("id").Where("account='admin'").Take(&row).Error; err != nil {
+				return err
+			}
+			return system.BindAdminRole(ctx, tx, system.PlatformScope(), "platform_admin", row.ID, "owner")
+		})
+		if err != nil {
+			return err
+		}
+	}
+	var tenants int64
+	if err := db.WithContext(ctx).Table("tenant").Where("sn='demo'").Count(&tenants).Error; err != nil {
+		return err
+	}
+	if tenants == 0 {
+		if _, err := tenant.Create(ctx, db, "demo", "演示站", "admin", password); err != nil {
+			return err
+		}
+	}
+	if err := app.EnableImage(ctx, db, "demo"); err != nil {
+		return err
+	}
+	statements := []string{
+		`INSERT INTO channel (code,app_code,provider_type,endpoint,secret_ref)
+		 VALUES ('dev-demo-image','image','demo','https://example.invalid','demo')
+		 ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)`,
+		`INSERT INTO channel_spec (channel_id,spec_code,model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity)
+		 VALUES (LAST_INSERT_ID(),'standard','演示生图模型','call',1,'points',3,5,1)
+		 ON DUPLICATE KEY UPDATE id=id`,
+		`INSERT INTO channel (code,app_code,provider_type,endpoint,secret_ref,vendor,route_kind)
+		 VALUES ('dev-demo-chat','chat','demo','https://example.invalid','demo','openai','official')
+		 ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)`,
+		`INSERT INTO channel_spec (channel_id,spec_code,model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity,capability)
+		 VALUES (LAST_INSERT_ID(),'chat','demo-chat','1k_tokens',1,'points',2,3,1,'chat')
+		 ON DUPLICATE KEY UPDATE id=id`,
+		`INSERT INTO tenant_app (tenant_id,app_code,granted,enabled)
+		 SELECT id,'chat',1,1 FROM tenant WHERE sn='demo'
+		 ON DUPLICATE KEY UPDATE granted=1,enabled=1`,
+		`INSERT INTO membership_plan_app (tenant_id,plan_id,app_code,entitlement)
+		 SELECT p.tenant_id,p.id,a.app_code,JSON_OBJECT() FROM membership_plan p
+		 JOIN tenant t ON t.id=p.tenant_id AND t.sn='demo'
+		 JOIN app a ON a.app_code IN ('image','chat')
+		 ON DUPLICATE KEY UPDATE entitlement=VALUES(entitlement)`,
+	}
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, statement := range statements {
+			if err := tx.Exec(statement).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

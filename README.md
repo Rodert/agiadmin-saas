@@ -20,38 +20,38 @@
 
 HTTP 层确定租户和用户，再把这两个 ID 交给业务包。业务包接收 context 和 GORM 连接，直接操作本域的表。一次开站或注册所需的写入共用一个本地事务。访问日志带请求 ID、方法、路径、状态和耗时，数据库日志记录慢查询和错误并隐藏绑定参数。
 
-## Docker Compose 调试
+## Docker Compose 本地部署
 
-启动 Docker（含 Compose v2），在仓库根目录执行下列命令。脚本使用系统的 `sh` 和 `openssl`，Go 编译、npm 安装和 Vite 开发服务都在容器内执行。首次运行会生成仅当前用户可读的根目录 `.env`，后续启动复用其中的密码。
+装好 Docker（含 Compose v2）后，克隆代码直接启动，不需要脚本、不需要先建 `.env`：
 
 ```sh
-./scripts/dev-up.sh --demo
+git clone -b dev-muse https://github.com/Rodert/agiadmin-saas.git
+cd agiadmin-saas
+docker compose up -d --build
 ```
 
-| 入口 | 地址 | 账号 | 根目录 `.env` 中的密码字段 |
+Compose 会依次启动 MySQL、Redis、迁移、初始化种子（`init` 服务）、API、Worker 和前端。所有环境变量都有默认值，`.env` 只是可选覆盖（改端口、密码、密钥等）。
+
+| 入口 | 地址 | 初始账号 | 初始密码 |
 | --- | --- | --- | --- |
-| 平台后台 | `http://localhost:5173/platform` | `owner` | `PLATFORM_ADMIN_PASSWORD` |
-| 演示租户 | `http://demo.localhost:5173/tenant` | `owner` | `TENANT_ADMIN_PASSWORD` |
+| 平台后台 | `http://localhost:5173/platform` | `admin` | `admin123456` |
+| 演示租户后台 | `http://demo.localhost:5173/tenant` | `admin` | `admin123456` |
+| 用户端 | `http://demo.localhost:5173/app` | 自助注册 | — |
 | API 就绪检查 | `http://localhost:8080/health/ready` | | |
 
-系统没有写死的默认密码。`dev-up.sh --demo` 首次运行生成根目录 `.env` 随机密码，平台与演示租户账号均为 `owner`，密码分别见 `.env` 的 `PLATFORM_ADMIN_PASSWORD` / `TENANT_ADMIN_PASSWORD`。生产初始化：`PLATFORM_ADMIN_PASSWORD=<强密码> agiadmin create-platform-admin -account <账号>` 创建平台管理员；`TENANT_ADMIN_PASSWORD=<强密码> agiadmin create-tenant -sn <编码> -name <站名> -admin <账号>` 开租户。普通用户在租户站点自助注册（邮箱或手机号）。
+初始密码首次登录必须修改，新密码不能与初始密码相同；改密前除入口信息与改密接口外，其他管理接口返回 403 `must_change_password`。初始化种子幂等：重复 `docker compose up` 不会重置已修改的密码。普通用户自助注册不强制改密。
 
-所有管理员创建入口（初始化命令、平台后台开租户、管理员管理页新增）设置的都是初始密码：首次登录必须修改，新密码不能与初始密码相同；改密前除入口信息与改密接口外，其他管理接口返回 403 `must_change_password`。普通用户自助注册不强制改密。
-
-如果本机的 `localhost:5173` 已被其他服务占用，平台入口也可以使用 `http://127.0.0.1:5173/platform`。演示租户仍使用 `http://demo.localhost:5173/tenant`。
-
-也可以在 `http://localhost:5173/tenant` 输入开站时输出的租户 ID。平台工作台可以开站、启停租户及授予生图权限。租户工作台可以管理本站用户、设置站点资料。两端均支持管理员管理、修改本人密码、模型定价和退款联系方式。演示规格按实际交付张数计费，默认每张供货 3 积分、零售 5 积分，用于调试改价。演示 Worker 会生成 `demo://` 结果用于走通流程，不调用真实模型。
-
-日常启动用 `./scripts/dev-up.sh`。带 `--demo` 会创建演示账号、开通演示站的生图权限并补齐示例规格。调试时的价格覆盖和联系方式保存在 MySQL 命名卷中。默认端口只监听本机，在根目录 `.env` 可通过 `WEB_PORT`、`API_PORT`、`MYSQL_PORT`、`REDIS_PORT` 调整宿主机端口。
+如果本机的 `localhost:5173` 已被其他服务占用，平台入口也可以使用 `http://127.0.0.1:5173/platform`。演示租户仍使用 `http://demo.localhost:5173/tenant`。也可以在 `http://localhost:5173/tenant` 输入租户 ID。演示规格按实际交付张数计费，默认每张供货 3 积分、零售 5 积分。演示 Worker 会生成 `demo://` 结果用于走通流程，不调用真实模型。
 
 ```sh
-docker compose ps -a                    # 查看五个常驻服务和一次性迁移结果
+docker compose ps -a                    # 查看服务和一次性迁移/初始化结果
 docker compose logs -f api worker frontend # 查看接口、Worker 与前端日志
-docker compose up -d --build --wait     # 修改 Go、SQL 迁移或依赖后重建
-docker compose down                    # 停止调试，保留数据库卷
+docker compose up -d --build            # 修改代码后重建
+docker compose down                     # 停止，保留数据库卷
+docker compose down -v                  # 停止并清空数据，下次启动重新初始化
 ```
 
-前端源码挂载到 Vite 容器，编辑 `frontend/src` 可热更新。前端通过容器网络里的 `API_TARGET` 转发 API 并保留原始 Host。MySQL 就绪后，独立的 `migrate` 服务执行数据库迁移，成功退出后 API 和 Worker 启动。Go 服务通过环境变量连接 MySQL，API 额外使用 Redis。`backend/compose.yaml` 也可单独启动数据库和缓存，供已有本机 Go 开发环境使用。
+前端源码挂载到 Vite 容器，编辑 `frontend/src` 可热更新。默认端口只监听本机，可用 `.env` 里的 `WEB_PORT`、`API_PORT`、`MYSQL_PORT`、`REDIS_PORT` 调整。
 
 ## 网页管理后台
 

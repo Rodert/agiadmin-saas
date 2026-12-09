@@ -4,8 +4,8 @@ services:
     environment:
       MYSQL_DATABASE: agiadmin
       MYSQL_USER: agiadmin
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-agiadmin}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-agiadmin-root}
     ports:
       - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
     volumes:

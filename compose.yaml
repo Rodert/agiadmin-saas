@@ -27,10 +27,20 @@ services:
       MYSQL_HOST: mysql
       MYSQL_DATABASE: agiadmin
       MYSQL_USER: agiadmin
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?run ./scripts/dev-up.sh first}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-agiadmin}
     depends_on:
       mysql:
         condition: service_healthy
+
+  init:
+    build: ./backend
+    command: ["seed-demo"]
+    environment:
+      <<: *database
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-admin123456}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
   api:
     build: ./backend
@@ -40,11 +50,11 @@ services:
       REDIS_HOST: redis
       HTTP_ADDR: 0.0.0.0:8080
       PLATFORM_HOST: ${PLATFORM_HOST:-localhost}
-      TOKEN_SECRET: ${TOKEN_SECRET:?run ./scripts/dev-up.sh first}
+      TOKEN_SECRET: ${TOKEN_SECRET:-agiadmin-dev-token-secret-change-me}
     ports:
       - "127.0.0.1:${API_PORT:-8080}:8080"
     depends_on:
-      migrate:
+      init:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
@@ -59,7 +69,7 @@ services:
     command: ["worker"]
     environment: *database
     depends_on:
-      migrate:
+      init:
         condition: service_completed_successfully
     restart: unless-stopped
 

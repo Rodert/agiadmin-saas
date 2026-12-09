@@ -12,11 +12,11 @@
 - `PAYMENT_NOTIFY_URL` 必须是公网 HTTPS 回调地址。
 
 ## 初始账号
-系统没有写死的默认密码。迁移后用环境变量注入密码初始化：
-- `PLATFORM_ADMIN_PASSWORD=<强密码> agiadmin create-platform-admin -account <账号>` 创建平台管理员（负责人角色）。
-- `TENANT_ADMIN_PASSWORD=<强密码> agiadmin create-tenant -sn <编码> -name <站名> -admin <账号>` 开通租户及其管理员；也可在平台后台手动开站。
+本地 Docker Compose（根目录 `compose.yaml`）直接 `docker compose up -d --build` 即可，`init` 服务幂等创建固定初始账号：平台管理员 `admin` / `admin123456`，演示租户（`demo`）管理员 `admin` / `admin123456`。首次登录强制改密，重复启动不会重置已改密码。
+生产部署（`compose.prod.yaml`）不要使用默认密钥：在 `.env` 覆盖 `MYSQL_PASSWORD`、`MYSQL_ROOT_PASSWORD`、`TOKEN_SECRET` 等，并用环境变量注入初始密码初始化：
+- `PLATFORM_ADMIN_PASSWORD=<强密码> agiadmin create-platform-admin -account admin`
+- `TENANT_ADMIN_PASSWORD=<强密码> agiadmin create-tenant -sn <编码> -name <站名> -admin admin`
 - 普通用户在租户站点自助注册（邮箱或手机号），无需预置。
-本地演示 `./scripts/dev-up.sh --demo` 首次生成根目录 `.env` 随机密码，平台/演示租户账号均为 `owner`，密码见 `.env` 的 `PLATFORM_ADMIN_PASSWORD` / `TENANT_ADMIN_PASSWORD`。
 
 所有管理员创建入口（初始化命令、平台后台开租户、管理员管理页新增）设置的都是初始密码：首次登录必须修改，新密码不能与初始密码相同；改密前除入口信息与改密接口外，其他管理接口返回 403 `must_change_password`。普通用户自助注册不强制改密。
 
