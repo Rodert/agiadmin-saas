@@ -813,7 +813,7 @@
         ],
         "summary": "查询当前入口的退款联系方式",
         "operationId": "refundContact",
-        "description": "平台和本站分别配置。未填写时对应字段返回空字符串。",
+        "description": "租户设置了自己的联系方式则返回租户的；租户未设置时返回平台缺省联系方式。平台入口返回平台的。",
         "x-route-scopes": [
           "platform",
           "tenant"
@@ -3319,6 +3319,65 @@
             }
           }
         }
+      },
+      "get": {
+        "tags": [
+          "定价与人工退款"
+        ],
+        "summary": "查询本入口已设置的退款联系方式",
+        "operationId": "ownRefundContact",
+        "description": "只返回本入口自己设置的值，不做平台缺省回退，供后台编辑页使用。权限键 refund-contact。",
+        "x-route-scopes": [
+          "platform",
+          "tenant"
+        ],
+        "servers": [
+          {
+            "url": "http://localhost:10011",
+            "description": "开发平台根入口"
+          },
+          {
+            "url": "http://demo.localhost:10011",
+            "description": "开发租户子域名，可替换为已验证的租户独立域名"
+          },
+          {
+            "url": "http://localhost:10011/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {
+              "tenantId": {
+                "default": "1",
+                "description": "当前租户的实际 ID"
+              }
+            }
+          }
+        ],
+        "security": [
+          {
+            "AdminBasic": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Contact"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "x-permission": "refund-contact"
       }
     },
     "/v1/admin/system/roles": {

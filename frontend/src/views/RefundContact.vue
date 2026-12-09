@@ -27,7 +27,8 @@ async function save() {
 </script>
 <template>
   <section class="panel form-panel">
-    <p>{{ scope === 'platform' ? '平台' : '本站' }}用户联系人工退款时展示以下资料，留空的项目将隐藏。</p>
+    <p v-if="scope === 'platform'">这是平台缺省退款联系方式：租户未设置自己的联系方式时，其用户端显示这份，请联系对应平台管理处理退款。留空的项目将隐藏。</p>
+    <p v-else>本站用户联系人工退款时展示以下资料。未设置时用户端显示平台缺省联系方式；设置后显示本站自己的。留空的项目将隐藏。</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <form v-if="card" @submit.prevent="save" @input="notice = ''">
       <label for="wechat">微信号</label>

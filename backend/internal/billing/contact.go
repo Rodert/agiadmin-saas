@@ -19,8 +19,19 @@ type Contact struct {
 	Wechat  string `json:"wechat"`
 }
 
-// The platform has scope 0. Each tenant owns a separate optional card.
+// The platform has scope 0 and its card is the default: a tenant that has
+// not set its own card shows the platform card to its users.
 func RefundContact(ctx context.Context, db *gorm.DB, scope int64) (Contact, error) {
+	card, err := OwnRefundContact(ctx, db, scope)
+	if err != nil || scope == 0 || card != (Contact{}) {
+		return card, err
+	}
+	return OwnRefundContact(ctx, db, 0)
+}
+
+// OwnRefundContact returns only the card set for this scope, no fallback.
+// Admin edit pages use it so saving never copies the platform default.
+func OwnRefundContact(ctx context.Context, db *gorm.DB, scope int64) (Contact, error) {
 	var card Contact
 	err := db.WithContext(ctx).Raw("SELECT qr_image,wechat FROM refund_contact WHERE scope_id=?", scope).Scan(&card).Error
 	return card, err

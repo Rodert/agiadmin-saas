@@ -131,20 +131,20 @@ func TestOperatingRules(t *testing.T) {
 	old := readCard(ph)
 	defer func() { must(t, billing.SetRefundContact(ctx, db, 0, old)) }()
 	call("PUT", ph, "/v1/admin/refund-contact", `{"qr_image":"https://images.example/platform.png","wechat":"p"}`, account, "", 204)
-	if readCard(ph).Wechat != "p" || readCard(ah) != (billing.Contact{}) {
-		t.Fatal("contact scopes mixed")
+	if readCard(ph).Wechat != "p" || readCard(ah).Wechat != "p" {
+		t.Fatal("unset tenant should show platform default contact")
 	}
 	call("PUT", ah, "/v1/admin/refund-contact", `{"wechat":"local"}`, "owner", "", 204)
-	if readCard(ah) != (billing.Contact{Wechat: "local"}) || readCard(bh) != (billing.Contact{}) {
-		t.Fatal("expected independent optional fields")
+	if readCard(ah) != (billing.Contact{Wechat: "local"}) || readCard(bh).Wechat != "p" {
+		t.Fatal("expected tenant own card and platform default for unset tenant")
 	}
 	call("PUT", ah, "/v1/admin/refund-contact", `{"qr_image":"https://images.example/new.png"}`, "owner", "", 204)
 	if readCard(ah).Wechat != "" || readCard(ah).QRImage == "" {
 		t.Fatal("expected only QR")
 	}
 	call("PUT", ah, "/v1/admin/refund-contact", "{}", "owner", "", 204)
-	if readCard(ah) != (billing.Contact{}) {
-		t.Fatal("cleared card contains text or an image")
+	if readCard(ah).Wechat != "p" {
+		t.Fatal("cleared tenant card should fall back to platform default")
 	}
 	call("PUT", ph, "/v1/admin/refund-contact", "{}", "owner", "", 401)
 	ua, err := identity.Register(ctx, db, a.ID, "customer@test.com", pass)

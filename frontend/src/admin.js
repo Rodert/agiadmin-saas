@@ -112,7 +112,7 @@ export async function refreshAccess() {
   if (session.value) session.value = { ...session.value, items: menu.items, role: menu.role, permissions: menu.permissions }
 }
 
-export const loadContact = () => request('refund-contact', { auth: '' })
+export const loadContact = () => request('admin/refund-contact')
 export const saveContact = (card) => request('admin/refund-contact', { method: 'PUT', body: card })
 export const loadPrices = () => request('admin/image-prices')
 export const savePrice = (id, values) => request('admin/image-prices/' + id, { method: 'PUT', body: values })

@@ -387,6 +387,14 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 			w.WriteHeader(http.StatusNoContent)
 		}))
 	}
+	mux.HandleFunc("GET /v1/admin/refund-contact", protect("refund-contact", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+		card, err := billing.OwnRefundContact(r.Context(), s.db, scopeID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		reply(w, 200, card)
+	}))
 	mux.HandleFunc("PUT /v1/admin/refund-contact", protect("refund-contact-write", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {
 		var card billing.Contact
 		if !s.decode(w, r, &card) {
