@@ -231,7 +231,7 @@ VALUES
     ('platform',0,'overview','工作台','/platform/overview','overview',10,1),
     ('platform',0,'tenants','租户管理','/platform/tenants','tenants',21,1),
     ('platform',0,'channels','模型渠道','/platform/channels','channels',31,1),
-    ('platform',0,'image-prices','模型定价','/platform/image-prices','image-prices',32,1),
+    ('platform',0,'pricing','价格管理','/platform/pricing','pricing',32,1),
     ('platform',0,'admins','管理员管理','/platform/admins','admins',41,1),
     ('platform',0,'roles','角色管理','/platform/roles','roles',42,1),
     ('platform',0,'menus','菜单管理','/platform/menus','menus',43,1),
@@ -250,7 +250,7 @@ VALUES
     ('tenant',0,'overview','工作台','/tenant/overview','overview',10,1),
     ('tenant',0,'users','用户管理','/tenant/users','users',21,1),
     ('tenant',0,'site-settings','站点设置','/tenant/site-settings','site-settings',22,1),
-    ('tenant',0,'image-prices','模型定价','/tenant/image-prices','image-prices',31,1),
+    ('tenant',0,'image-prices','价格管理','/tenant/pricing','image-prices',31,1),
     ('tenant',0,'image-settings','生图设置','/tenant/image-settings','image-settings',32,1),
     ('tenant',0,'admins','管理员管理','/tenant/admins','admins',41,1),
     ('tenant',0,'roles','角色管理','/tenant/roles','roles',42,1),
@@ -286,7 +286,7 @@ UPDATE `sys_menu` m
 JOIN (
     SELECT 'platform' AS scope_type,'tenants' AS menu_key,'dir-business' AS parent_key
     UNION ALL SELECT 'platform','channels','dir-model'
-    UNION ALL SELECT 'platform','image-prices','dir-model'
+    UNION ALL SELECT 'platform','pricing','dir-model'
     UNION ALL SELECT 'platform','admins','dir-access'
     UNION ALL SELECT 'platform','roles','dir-access'
     UNION ALL SELECT 'platform','menus','dir-access'

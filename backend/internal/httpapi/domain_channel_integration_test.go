@@ -291,7 +291,7 @@ func TestDomainsChannelsAndCallLogs(t *testing.T) {
 			t.Fatalf("channel test = %s", tested)
 		}
 		imported := admin("POST", fmt.Sprintf("/v1/admin/channels/%d/import-models", id), fmt.Sprintf(
-			`{"models":[{"model":"pub-x-`+tag+`","upstream_model":"upstream-x","app_code":"chat","billing_mode":"per_request","default_supply":2,"default_retail":3,"priority":%d}]}`,
+			`{"models":[{"model":"pub-x-`+tag+`","upstream_model":"upstream-x","app_code":"chat","priority":%d}]}`,
 			priority), 201)
 		if !strings.Contains(string(imported), `"upstream_model":"upstream-x"`) {
 			t.Fatalf("import-models = %s", imported)
@@ -300,6 +300,10 @@ func TestDomainsChannelsAndCallLogs(t *testing.T) {
 	}
 	channel1 := createChannel("dc-1-"+tag, upstream1.URL, 10)
 	channel2 := createChannel("dc-2-"+tag, upstream2.URL, 20)
+	// One price per model, shared by both channels: set it in pricing.
+	if _, err := pool.Exec("UPDATE model_price SET billing_mode='per_request',default_supply=2,default_retail=3 WHERE app_code='chat' AND public_model=?", "pub-x-"+tag); err != nil {
+		t.Fatal(err)
+	}
 
 	_, err = pool.Exec("UPDATE tenant SET available_points=1000 WHERE id=?", a.ID)
 	must(t, err)

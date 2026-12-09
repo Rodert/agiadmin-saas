@@ -31,6 +31,8 @@ const codeMessages = {
   channel_exists: '渠道编码已存在，请更换编码。',
   model_exists: '模型已存在，请勿重复导入。',
   upstream_error: '上游渠道请求失败，请检查地址、协议与 API Key。',
+  upstream_pricing_unavailable: '同步不到上游价格：该渠道没有定价接口（官方直连不支持同步），请手工填写供货价。',
+  upstream_unreachable: '上游不可达，请检查渠道地址后重试。',
   upstream_unavailable: '上游渠道暂时不可用，请稍后重试。',
   invalid_api_key: 'API Key 无效，请检查渠道密钥。',
 }

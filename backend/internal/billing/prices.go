@@ -68,20 +68,20 @@ func SetImagePrice(ctx context.Context, db *gorm.DB, scope, specID int64, settin
 		return ErrInput
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		isImage, err := modelhub.IsImageSpec(ctx, tx, specID)
+		modelPriceID, err := modelhub.ImageModelPriceID(ctx, tx, specID)
 		if err != nil {
+			if err == modelhub.ErrNoRoute {
+				return gorm.ErrRecordNotFound
+			}
 			return err
-		}
-		if !isImage {
-			return gorm.ErrRecordNotFound
 		}
 		scopeType := "tenant"
 		if scope == 0 {
 			scopeType = "platform"
 		}
 		update := func(kind, value string) error {
-			return tx.Exec(`INSERT INTO price_rule (scope,scope_id,spec_id,price_kind,value) VALUES (?,?,?,?,?)
- ON DUPLICATE KEY UPDATE value=?,revision=revision+1`, scopeType, scope, specID, kind, value, value).Error
+			return tx.Exec(`INSERT INTO price_rule (scope,scope_id,model_price_id,price_kind,value) VALUES (?,?,?,?,?)
+ ON DUPLICATE KEY UPDATE value=?,revision=revision+1`, scopeType, scope, modelPriceID, kind, value, value).Error
 		}
 		if settings.Supply != nil {
 			if err := update("supply", *settings.Supply); err != nil {

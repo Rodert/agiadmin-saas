@@ -69,22 +69,8 @@ func TestBillingModesNeverCross(t *testing.T) {
 		if got := ValidBillingMode(tc.app, tc.mode); got != tc.valid {
 			t.Fatalf("ValidBillingMode(%s,%s)=%v want %v", tc.app, tc.mode, got, tc.valid)
 		}
-		in := SpecInput{PublicModel: "m", AppCode: tc.app, BillingMode: tc.mode, DefaultSupply: "1", DefaultRetail: "2"}
-		if err := in.normalize(); (err == nil) != tc.valid {
-			t.Fatalf("normalize(%s,%s) err=%v valid=%v", tc.app, tc.mode, err, tc.valid)
-		}
-		if tc.valid && in.MeterUnit != MeterUnitFor(tc.mode) {
-			t.Fatalf("meter unit %s not derived from %s", in.MeterUnit, tc.mode)
-		}
 	}
-	// Defaults: chat usage, image per_image; token prices cleared off usage.
-	chat := SpecInput{PublicModel: "m", AppCode: "chat", DefaultSupply: "1", DefaultRetail: "2"}
-	if err := chat.normalize(); err != nil || chat.BillingMode != BillingUsage {
-		t.Fatalf("chat default = %s err=%v", chat.BillingMode, err)
-	}
-	image := SpecInput{PublicModel: "m", AppCode: "image", DefaultSupply: "1", DefaultRetail: "2",
-		PriceJSON: []byte(`{"input":9}`)}
-	if err := image.normalize(); err != nil || image.BillingMode != BillingPerImage || string(image.PriceJSON) != "{}" {
-		t.Fatalf("image default = %s price=%s err=%v", image.BillingMode, image.PriceJSON, err)
+	if MeterUnitFor(BillingUsage) != "1k_tokens" || MeterUnitFor(BillingPerRequest) != "call" {
+		t.Fatal("meter unit must derive from billing mode")
 	}
 }

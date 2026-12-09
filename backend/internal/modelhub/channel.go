@@ -221,8 +221,8 @@ func SaveChannel(ctx context.Context, db *gorm.DB, id int64, in ChannelInput) (C
 	return GetChannel(ctx, db, id)
 }
 
-// Spec is one model route under a channel. Model/PublicModel is the external
-// name used for display and pricing; UpstreamModel is sent upstream.
+// Spec is one channel-model relation: mapping, scheduling and on/off only.
+// Pricing lives in model_price (one price per model, shared by channels).
 type Spec struct {
 	ID                  int64      `json:"id,string"`
 	ChannelID           int64      `json:"channel_id,string"`
@@ -232,15 +232,6 @@ type Spec struct {
 	Model               string     `json:"model"`
 	PublicModel         string     `json:"public_model"`
 	UpstreamModel       string     `json:"upstream_model"`
-	MeterUnit           string     `json:"meter_unit"`
-	Cost                string     `json:"cost"`
-	CostUnit            string     `json:"cost_unit"`
-	DefaultSupply       string     `json:"default_supply"`
-	DefaultRetail       string     `json:"default_retail"`
-	MaxQuantity         int        `json:"max_quantity"`
-	BillingMode         string     `json:"billing_mode"`
-	PriceJSON           string     `json:"price_json,omitempty"`
-	SupplyPriceJSON     string     `json:"supply_price_json,omitempty"`
 	Priority            int        `json:"priority"`
 	Weight              int        `json:"weight"`
 	HealthStatus        string     `json:"health_status"`
@@ -250,24 +241,15 @@ type Spec struct {
 }
 
 type SpecInput struct {
-	SpecCode        string          `json:"spec_code"`
-	Model           string          `json:"model"`
-	PublicModel     string          `json:"public_model"`
-	UpstreamModel   string          `json:"upstream_model"`
-	AppCode         string          `json:"app_code"`
-	Capability      string          `json:"capability"`
-	MeterUnit       string          `json:"meter_unit"`
-	Cost            Decimal         `json:"cost"`
-	CostUnit        string          `json:"cost_unit"`
-	DefaultSupply   Decimal         `json:"default_supply"`
-	DefaultRetail   Decimal         `json:"default_retail"`
-	MaxQuantity     int             `json:"max_quantity"`
-	BillingMode     string          `json:"billing_mode"`
-	PriceJSON       json.RawMessage `json:"price_json"`
-	SupplyPriceJSON json.RawMessage `json:"supply_price_json"`
-	Priority        *int            `json:"priority"`
-	Weight          *int            `json:"weight"`
-	Status          string          `json:"status"`
+	SpecCode      string `json:"spec_code"`
+	Model         string `json:"model"`
+	PublicModel   string `json:"public_model"`
+	UpstreamModel string `json:"upstream_model"`
+	AppCode       string `json:"app_code"`
+	Capability    string `json:"capability"`
+	Priority      *int   `json:"priority"`
+	Weight        *int   `json:"weight"`
+	Status        string `json:"status"`
 }
 
 // normalize fills defaults shared by spec CRUD and model import.
@@ -290,29 +272,6 @@ func (in *SpecInput) normalize() error {
 		in.AppCode = "chat"
 	}
 	in.Capability = in.AppCode
-	if in.Cost == "" {
-		in.Cost = in.DefaultSupply
-	}
-	if in.Cost == "" {
-		in.Cost = "0"
-	}
-	in.CostUnit = strings.TrimSpace(in.CostUnit)
-	if in.CostUnit == "" {
-		in.CostUnit = "points"
-	}
-	if in.DefaultSupply == "" {
-		in.DefaultSupply = "0"
-	}
-	if in.DefaultRetail == "" {
-		in.DefaultRetail = "0"
-	}
-	if in.MaxQuantity == 0 {
-		if in.AppCode == "image" {
-			in.MaxQuantity = 4
-		} else {
-			in.MaxQuantity = 1
-		}
-	}
 	if in.Priority == nil {
 		priority := 100
 		in.Priority = &priority
@@ -320,21 +279,6 @@ func (in *SpecInput) normalize() error {
 	if in.Weight == nil {
 		weight := 1
 		in.Weight = &weight
-	}
-	in.BillingMode = strings.TrimSpace(in.BillingMode)
-	if in.BillingMode == "" {
-		if in.AppCode == "image" {
-			in.BillingMode = BillingPerImage
-		} else {
-			in.BillingMode = BillingUsage
-		}
-	}
-	// Meter unit is derived from the billing mode, never configured
-	// separately; token unit prices only exist in usage mode.
-	in.MeterUnit = MeterUnitFor(in.BillingMode)
-	if in.BillingMode != BillingUsage {
-		in.PriceJSON = json.RawMessage(`{}`)
-		in.SupplyPriceJSON = json.RawMessage(`{}`)
 	}
 	in.Status = strings.TrimSpace(in.Status)
 	if in.Status == "" {
@@ -347,17 +291,8 @@ func (in *SpecInput) normalize() error {
 		utf8.RuneCountInString(in.PublicModel) < 1 || utf8.RuneCountInString(in.PublicModel) > 160 ||
 		utf8.RuneCountInString(in.UpstreamModel) < 1 || utf8.RuneCountInString(in.UpstreamModel) > 160 ||
 		utf8.RuneCountInString(in.AppCode) < 1 || utf8.RuneCountInString(in.AppCode) > 64 ||
-		utf8.RuneCountInString(in.MeterUnit) > 32 ||
-		utf8.RuneCountInString(in.CostUnit) > 24 ||
-		!decimalPattern.MatchString(in.Cost.String()) ||
-		!decimalPattern.MatchString(in.DefaultSupply.String()) ||
-		!decimalPattern.MatchString(in.DefaultRetail.String()) ||
-		in.MaxQuantity <= 0 || in.MaxQuantity > 10000 ||
 		*in.Priority < 0 || *in.Priority > 100000 || *in.Weight <= 0 || *in.Weight > 100000 ||
-		(in.Status != "active" && in.Status != "disabled") ||
-		!ValidBillingMode(in.AppCode, in.BillingMode) ||
-		(len(in.PriceJSON) > 0 && !json.Valid(in.PriceJSON)) ||
-		(len(in.SupplyPriceJSON) > 0 && !json.Valid(in.SupplyPriceJSON)) {
+		(in.Status != "active" && in.Status != "disabled") {
 		return ErrInput
 	}
 	return nil
@@ -374,7 +309,6 @@ func specCodeFor(appCode, publicModel string) string {
 	if code == "" {
 		code = "model"
 	}
-	// Keep codes distinct for models that slugify alike.
 	sum := 0
 	for _, r := range publicModel {
 		sum = sum*31 + int(r)
@@ -383,8 +317,7 @@ func specCodeFor(appCode, publicModel string) string {
 }
 
 const specColumns = `id,channel_id,app_code,app_code AS capability,spec_code,
- public_model AS model,public_model,upstream_model,meter_unit,cost,cost_unit,
- default_supply,default_retail,max_quantity,billing_mode,COALESCE(price_json,'{}') AS price_json,COALESCE(supply_price_json,'{}') AS supply_price_json,
+ public_model AS model,public_model,upstream_model,
  priority,weight,health_status,consecutive_failures,cooldown_until,status`
 
 func ListSpecs(ctx context.Context, db *gorm.DB, channelID int64) ([]Spec, error) {
@@ -401,8 +334,19 @@ func getSpec(ctx context.Context, db *gorm.DB, channelID, id int64) (Spec, error
 	return result, err
 }
 
-// SaveSpec creates or updates one model route. The same public model may
-// exist on other channels; the scheduler chooses between routes.
+// ensureModelPrice creates the model's price row with defaults if missing;
+// an existing price (shared by other channels) is never overwritten here.
+func ensureModelPrice(tx *gorm.DB, appCode, publicModel string) error {
+	mode, maxQuantity := BillingUsage, 1
+	if appCode == "image" {
+		mode, maxQuantity = BillingPerImage, 4
+	}
+	return tx.Exec(`INSERT IGNORE INTO model_price (app_code,public_model,billing_mode,max_quantity)
+	 VALUES (?,?,?,?)`, appCode, publicModel, mode, maxQuantity).Error
+}
+
+// SaveSpec creates or updates one channel-model relation. The same public
+// model may exist on other channels; the scheduler chooses between routes.
 func SaveSpec(ctx context.Context, db *gorm.DB, channelID, id int64, in SpecInput) (Spec, error) {
 	if channelID <= 0 {
 		return Spec{}, ErrInput
@@ -427,16 +371,9 @@ func SaveSpec(ctx context.Context, db *gorm.DB, channelID, id int64, in SpecInpu
 }
 
 // upsertSpec inserts (id=0), updates by id, or updates the same
-// channel+app+public_model route on re-import.
+// channel+app+public_model relation on re-import. Renaming the public
+// model carries its price row over when no other route uses the old name.
 func upsertSpec(tx *gorm.DB, channelID, id int64, in SpecInput) (int64, error) {
-	priceJSON := any(nil)
-	if len(in.PriceJSON) > 0 {
-		priceJSON = string(in.PriceJSON)
-	}
-	supplyPriceJSON := any(nil)
-	if len(in.SupplyPriceJSON) > 0 {
-		supplyPriceJSON = string(in.SupplyPriceJSON)
-	}
 	if id == 0 {
 		var existing struct{ ID int64 }
 		err := tx.Table("channel_spec").Select("id").
@@ -450,38 +387,50 @@ func upsertSpec(tx *gorm.DB, channelID, id int64, in SpecInput) (int64, error) {
 	}
 	if id == 0 {
 		result := tx.Exec(`INSERT INTO channel_spec
-		 (channel_id,app_code,spec_code,public_model,upstream_model,meter_unit,cost,cost_unit,
-		  default_supply,default_retail,max_quantity,billing_mode,price_json,supply_price_json,priority,weight,status)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			channelID, in.AppCode, in.SpecCode, in.PublicModel, in.UpstreamModel, in.MeterUnit,
-			in.Cost.String(), in.CostUnit, in.DefaultSupply.String(), in.DefaultRetail.String(),
-			in.MaxQuantity, in.BillingMode, priceJSON, supplyPriceJSON, *in.Priority, *in.Weight, in.Status)
+		 (channel_id,app_code,spec_code,public_model,upstream_model,priority,weight,status)
+		 VALUES (?,?,?,?,?,?,?,?)`,
+			channelID, in.AppCode, in.SpecCode, in.PublicModel, in.UpstreamModel,
+			*in.Priority, *in.Weight, in.Status)
 		if result.Error != nil {
 			return 0, result.Error
 		}
 		var row struct{ ID int64 }
-		err := tx.Table("channel_spec").Select("id").
-			Where("channel_id=? AND spec_code=?", channelID, in.SpecCode).Take(&row).Error
-		return row.ID, err
+		if err := tx.Table("channel_spec").Select("id").
+			Where("channel_id=? AND spec_code=?", channelID, in.SpecCode).Take(&row).Error; err != nil {
+			return 0, err
+		}
+		return row.ID, ensureModelPrice(tx, in.AppCode, in.PublicModel)
+	}
+	var old struct {
+		AppCode     string
+		PublicModel string
+	}
+	if err := tx.Table("channel_spec").Select("app_code,public_model").
+		Where("id=? AND channel_id=?", id, channelID).Take(&old).Error; err != nil {
+		return 0, err
 	}
 	result := tx.Exec(`UPDATE channel_spec SET app_code=?,spec_code=?,public_model=?,upstream_model=?,
-	 meter_unit=?,cost=?,cost_unit=?,default_supply=?,default_retail=?,max_quantity=?,billing_mode=?,
-	 price_json=COALESCE(?,price_json),supply_price_json=COALESCE(?,supply_price_json),priority=?,weight=?,status=?
-	 WHERE id=? AND channel_id=?`,
-		in.AppCode, in.SpecCode, in.PublicModel, in.UpstreamModel, in.MeterUnit,
-		in.Cost.String(), in.CostUnit, in.DefaultSupply.String(), in.DefaultRetail.String(),
-		in.MaxQuantity, in.BillingMode, priceJSON, supplyPriceJSON, *in.Priority, *in.Weight, in.Status, id, channelID)
+	 priority=?,weight=?,status=? WHERE id=? AND channel_id=?`,
+		in.AppCode, in.SpecCode, in.PublicModel, in.UpstreamModel,
+		*in.Priority, *in.Weight, in.Status, id, channelID)
 	if result.Error != nil {
 		return 0, result.Error
 	}
-	if result.RowsAffected == 0 {
-		var exists int64
-		if err := tx.Table("channel_spec").Where("id=? AND channel_id=?", id, channelID).Count(&exists).Error; err != nil {
+	if old.AppCode != in.AppCode || old.PublicModel != in.PublicModel {
+		var others int64
+		if err := tx.Table("channel_spec").
+			Where("app_code=? AND public_model=?", old.AppCode, old.PublicModel).
+			Count(&others).Error; err != nil {
 			return 0, err
 		}
-		if exists == 0 {
-			return 0, gorm.ErrRecordNotFound
+		if others == 0 {
+			// Carry the price to the new name unless that name is priced.
+			if err := tx.Exec(`UPDATE IGNORE model_price SET app_code=?,public_model=?
+			 WHERE app_code=? AND public_model=?`,
+				in.AppCode, in.PublicModel, old.AppCode, old.PublicModel).Error; err != nil {
+				return 0, err
+			}
 		}
 	}
-	return id, nil
+	return id, ensureModelPrice(tx, in.AppCode, in.PublicModel)
 }

@@ -100,22 +100,22 @@ func TestMaskAndResolveSecret(t *testing.T) {
 }
 
 func TestSpecInputNormalizeMappingDefaults(t *testing.T) {
-	in := SpecInput{Model: "public-x", DefaultSupply: "2", DefaultRetail: Decimal("3")}
+	in := SpecInput{Model: "public-x"}
 	if err := in.normalize(); err != nil {
 		t.Fatal(err)
 	}
-	if in.PublicModel != "public-x" || in.UpstreamModel != "public-x" || in.AppCode != "chat" || in.MeterUnit != "1k_tokens" {
+	if in.PublicModel != "public-x" || in.UpstreamModel != "public-x" || in.AppCode != "chat" {
 		t.Fatalf("normalized = %+v", in)
 	}
 	mapped := SpecInput{Model: "public-y", UpstreamModel: "upstream-y", AppCode: "image"}
 	if err := mapped.normalize(); err != nil {
 		t.Fatal(err)
 	}
-	if mapped.UpstreamModel != "upstream-y" || mapped.MeterUnit != "call" || mapped.MaxQuantity != 4 {
+	if mapped.UpstreamModel != "upstream-y" {
 		t.Fatalf("mapped = %+v", mapped)
 	}
-	bad := SpecInput{Model: "x", DefaultRetail: Decimal("-1")}
+	bad := SpecInput{Model: "x", Status: "bogus"}
 	if err := bad.normalize(); err == nil {
-		t.Fatal("expected invalid price error")
+		t.Fatal("expected invalid status error")
 	}
 }

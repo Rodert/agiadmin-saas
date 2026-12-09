@@ -292,6 +292,39 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 			s.log.Info("provider_models_imported", "admin_id", actor.ID, "channel_id", id, "count", len(items))
 			reply(w, http.StatusCreated, map[string]any{"items": items, "count": len(items)})
 		}))
+		mux.HandleFunc("POST /v1/admin/channels/{id}/sync-pricing/preview", protect("pricing-write", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+			id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if err != nil || id <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			preview, err := modelhub.PreviewUpstreamPricing(r.Context(), s.db, id)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			reply(w, http.StatusOK, preview)
+		}))
+		mux.HandleFunc("POST /v1/admin/channels/{id}/sync-pricing/apply", protect("pricing-write", func(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
+			id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if err != nil || id <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			var in struct {
+				SpecIDs []string `json:"spec_ids"`
+			}
+			if !s.decode(w, r, &in) {
+				return
+			}
+			applied, err := modelhub.ApplyUpstreamPricing(r.Context(), s.db, id, in.SpecIDs)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			s.log.Info("provider_pricing_synced", "admin_id", actor.ID, "channel_id", id, "count", applied)
+			reply(w, http.StatusOK, map[string]any{"applied": applied})
+		}))
 		mux.HandleFunc("POST /v1/admin/channels/{id}/test", protect("channels-write", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
 			id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 			if err != nil || id <= 0 {
@@ -331,6 +364,34 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 				return
 			}
 			reply(w, http.StatusOK, result)
+		}))
+	}
+	if platform {
+		mux.HandleFunc("GET /v1/admin/pricing", protect("pricing", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+			page, err := modelhub.ListModelPrices(r.Context(), s.db)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			reply(w, http.StatusOK, page)
+		}))
+		mux.HandleFunc("PUT /v1/admin/pricing/{id}", protect("pricing-write", func(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
+			id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if err != nil || id <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			var in modelhub.ModelPriceInput
+			if !s.decode(w, r, &in) {
+				return
+			}
+			item, err := modelhub.UpdateModelPrice(r.Context(), s.db, id, in)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			s.log.Info("model_price_updated", "admin_id", actor.ID, "model_price_id", id, "model", item.PublicModel)
+			reply(w, http.StatusOK, item)
 		}))
 	}
 	mux.HandleFunc("GET /v1/admin/image-prices", protect("image-prices", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {

@@ -31,13 +31,17 @@ type AvailableModel struct {
 const representativeSpecs = `
  SELECT * FROM (
   SELECT s.id,s.spec_code,s.public_model,s.app_code,c.provider_type,
-   s.billing_mode,s.default_retail,s.default_supply,COALESCE(s.price_json,'{}') AS price_json,
-   s.max_quantity,
+   COALESCE(p.id,0) AS model_price_id,
+   COALESCE(p.billing_mode,IF(s.app_code='image','per_image','usage')) AS billing_mode,
+   COALESCE(p.default_retail,0) AS default_retail,COALESCE(p.default_supply,0) AS default_supply,
+   COALESCE(p.price_json,'{}') AS price_json,
+   COALESCE(p.max_quantity,1) AS max_quantity,
    COUNT(*) OVER (PARTITION BY s.app_code,s.public_model) AS channel_count,
    ROW_NUMBER() OVER (PARTITION BY s.app_code,s.public_model
      ORDER BY (s.cooldown_until IS NOT NULL AND s.cooldown_until>UTC_TIMESTAMP(6)) ASC,
               s.priority ASC,s.weight DESC,s.id ASC) AS rn
   FROM channel_spec s JOIN channel c ON c.id=s.channel_id
+  LEFT JOIN model_price p ON p.app_code=s.app_code AND p.public_model=s.public_model
   WHERE s.status='active' AND c.status='active'
  ) ranked WHERE rn=1`
 
@@ -54,11 +58,12 @@ func ListAvailableModels(ctx context.Context, db *gorm.DB) ([]AvailableModel, er
 // ImageModel is one externally visible image model with tenant-resolved
 // retail pricing (per image).
 type ImageModel struct {
-	SpecID   int64   `json:"spec_id"`
-	Model    string  `json:"model"`
-	SpecCode string  `json:"spec_code"`
-	Retail   string  `json:"retail_points"`
-	Supply   *string `json:"supply_points,omitempty"`
+	SpecID       int64   `json:"spec_id"`
+	ModelPriceID int64   `json:"model_price_id,string"`
+	Model        string  `json:"model"`
+	SpecCode     string  `json:"spec_code"`
+	Retail       string  `json:"retail_points"`
+	Supply       *string `json:"supply_points,omitempty"`
 }
 
 // ListImageModels returns deduplicated image models with price_rule
@@ -66,24 +71,31 @@ type ImageModel struct {
 func ListImageModels(ctx context.Context, db *gorm.DB, tenantID int64, includeSupply bool) ([]ImageModel, error) {
 	supply := "NULL AS supply"
 	if includeSupply {
-		supply = `COALESCE((SELECT p.value FROM price_rule p WHERE p.scope='platform' AND p.scope_id=0 AND p.spec_id=models.id AND p.price_kind='supply'),models.default_supply) AS supply`
+		supply = `COALESCE((SELECT p.value FROM price_rule p WHERE p.scope='platform' AND p.scope_id=0 AND p.model_price_id=models.model_price_id AND p.price_kind='supply'),models.default_supply) AS supply`
 	}
 	result := []ImageModel{}
-	err := db.WithContext(ctx).Raw(`SELECT models.id AS spec_id,models.public_model AS model,models.spec_code,
-	 COALESCE((SELECT p.value FROM price_rule p WHERE p.scope='tenant' AND p.scope_id=? AND p.spec_id=models.id AND p.price_kind='retail'),
-	          (SELECT p.value FROM price_rule p WHERE p.scope='platform' AND p.scope_id=0 AND p.spec_id=models.id AND p.price_kind='retail'),
+	err := db.WithContext(ctx).Raw(`SELECT models.id AS spec_id,models.model_price_id,models.public_model AS model,models.spec_code,
+	 COALESCE((SELECT p.value FROM price_rule p WHERE p.scope='tenant' AND p.scope_id=? AND p.model_price_id=models.model_price_id AND p.price_kind='retail'),
+	          (SELECT p.value FROM price_rule p WHERE p.scope='platform' AND p.scope_id=0 AND p.model_price_id=models.model_price_id AND p.price_kind='retail'),
 	          models.default_retail) AS retail,`+supply+`
 	 FROM (`+representativeSpecs+`) models WHERE models.app_code='image'
 	 ORDER BY models.public_model,models.id`, tenantID).Scan(&result).Error
 	return result, err
 }
 
-// IsImageSpec reports whether a spec is an image route (for price overrides).
-func IsImageSpec(ctx context.Context, db *gorm.DB, specID int64) (bool, error) {
-	var count int64
-	err := db.WithContext(ctx).Table("channel_spec").
-		Where("id=? AND app_code='image'", specID).Count(&count).Error
-	return count > 0, err
+// ImageModelPriceID resolves the model_price row behind an image spec id
+// (price overrides hang on the model, not the channel relation).
+func ImageModelPriceID(ctx context.Context, db *gorm.DB, specID int64) (int64, error) {
+	var row struct{ ID int64 }
+	err := db.WithContext(ctx).Table("channel_spec s").
+		Select("p.id").
+		Joins("JOIN model_price p ON p.app_code=s.app_code AND p.public_model=s.public_model").
+		Where("s.id=? AND s.app_code='image'", specID).
+		Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, ErrNoRoute
+	}
+	return row.ID, err
 }
 
 // ImagePublicModel resolves the external model behind a spec id a user
@@ -110,10 +122,10 @@ func PickImageRoute(ctx context.Context, db *gorm.DB, tenantID int64, publicMode
 	}
 	var prices struct{ Supply, Retail string }
 	err = db.WithContext(ctx).Raw(`SELECT
-	 COALESCE((SELECT p.value FROM price_rule p WHERE p.scope='platform' AND p.scope_id=0 AND p.spec_id=? AND p.price_kind='supply'),?) AS supply,
-	 COALESCE((SELECT p.value FROM price_rule p WHERE p.scope='tenant' AND p.scope_id=? AND p.spec_id=? AND p.price_kind='retail'),
-	          (SELECT p.value FROM price_rule p WHERE p.scope='platform' AND p.scope_id=0 AND p.spec_id=? AND p.price_kind='retail'),?) AS retail`,
-		route.SpecID, route.DefaultSupply, tenantID, route.SpecID, route.SpecID, route.DefaultRetail).Scan(&prices).Error
+	 COALESCE((SELECT p.value FROM price_rule p WHERE p.scope='platform' AND p.scope_id=0 AND p.model_price_id=? AND p.price_kind='supply'),?) AS supply,
+	 COALESCE((SELECT p.value FROM price_rule p WHERE p.scope='tenant' AND p.scope_id=? AND p.model_price_id=? AND p.price_kind='retail'),
+	          (SELECT p.value FROM price_rule p WHERE p.scope='platform' AND p.scope_id=0 AND p.model_price_id=? AND p.price_kind='retail'),?) AS retail`,
+		route.ModelPriceID, route.DefaultSupply, tenantID, route.ModelPriceID, route.ModelPriceID, route.DefaultRetail).Scan(&prices).Error
 	if err != nil {
 		return Route{}, err
 	}

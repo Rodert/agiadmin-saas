@@ -33,9 +33,7 @@ type Route struct {
 	ProviderType    string
 	Endpoint        string
 	SecretRef       string
-	MeterUnit       string
-	Cost            string
-	CostUnit        string
+	ModelPriceID    int64
 	DefaultSupply   string
 	DefaultRetail   string
 	MaxQuantity     int
@@ -126,11 +124,14 @@ func (s *router) randInt(n int) int {
 func (s *router) candidates(ctx context.Context, q Query) ([]Route, error) {
 	query := s.DB.WithContext(ctx).Table("channel_spec s").
 		Select(`s.id AS spec_id,s.channel_id,s.app_code,s.public_model,s.upstream_model,s.spec_code,
-		 c.provider_type,c.endpoint,c.secret_ref,s.meter_unit,s.cost,s.cost_unit,
-		 s.default_supply,s.default_retail,s.max_quantity,COALESCE(s.price_json,'{}') AS price_json,
-		 COALESCE(s.supply_price_json,'{}') AS supply_price_json,s.billing_mode,
+		 c.provider_type,c.endpoint,c.secret_ref,COALESCE(p.id,0) AS model_price_id,
+		 COALESCE(p.default_supply,0) AS default_supply,COALESCE(p.default_retail,0) AS default_retail,
+		 COALESCE(p.max_quantity,1) AS max_quantity,COALESCE(p.price_json,'{}') AS price_json,
+		 COALESCE(p.supply_price_json,'{}') AS supply_price_json,
+		 COALESCE(p.billing_mode,IF(s.app_code='image','per_image','usage')) AS billing_mode,
 		 s.priority,s.weight,s.health_status,s.cooldown_until,s.consecutive_failures`).
 		Joins("JOIN channel c ON c.id=s.channel_id").
+		Joins("LEFT JOIN model_price p ON p.app_code=s.app_code AND p.public_model=s.public_model").
 		Where("s.app_code=? AND s.public_model=? AND s.status='active' AND c.status='active'", q.AppCode, q.PublicModel)
 	if q.ProviderType != "" {
 		query = query.Where("c.provider_type=?", q.ProviderType)

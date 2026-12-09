@@ -10086,6 +10086,451 @@
         },
         "x-permission": "tenant-storage"
       }
+    },
+    "/v1/admin/pricing": {
+      "get": {
+        "tags": [
+          "模型渠道"
+        ],
+        "summary": "价格管理列表",
+        "description": "权限键 pricing。返回全部模型价格（一模型一份价，多渠道共用）与可同步上游价格的渠道列表。",
+        "x-route-scopes": [
+          "platform"
+        ],
+        "servers": [
+          {
+            "url": "http://localhost:10011",
+            "description": "开发平台根入口"
+          }
+        ],
+        "security": [
+          {
+            "AdminBasic": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "display_name": {
+                            "type": "string"
+                          },
+                          "owned_by": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "model_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-permission": "pricing"
+      }
+    },
+    "/v1/admin/pricing/{id}": {
+      "put": {
+        "tags": [
+          "模型渠道"
+        ],
+        "summary": "修改模型价格",
+        "description": "权限键 pricing-write。计费模式不交叉：对话 per_request|usage，生图 per_image|usage。",
+        "x-route-scopes": [
+          "platform"
+        ],
+        "servers": [
+          {
+            "url": "http://localhost:10011",
+            "description": "开发平台根入口"
+          }
+        ],
+        "security": [
+          {
+            "AdminBasic": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billing_mode": {
+                    "type": "string"
+                  },
+                  "default_supply": {
+                    "type": "string"
+                  },
+                  "default_retail": {
+                    "type": "string"
+                  },
+                  "price_json": {
+                    "type": "object"
+                  },
+                  "supply_price_json": {
+                    "type": "object"
+                  },
+                  "max_quantity": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "display_name": {
+                            "type": "string"
+                          },
+                          "owned_by": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "model_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-permission": "pricing-write"
+      }
+    },
+    "/v1/admin/channels/{id}/sync-pricing/preview": {
+      "post": {
+        "tags": [
+          "模型渠道"
+        ],
+        "summary": "同步上游价格预览",
+        "description": "权限键 pricing-write。请求上游 /api/pricing（New API 风格），倍率换算积分供货价（倍率1=200积分/百万输入Token，输出/缓存按倍率，按次美元×100），返回与当前供货价对比，不写入。官方直连无此接口返回 502 upstream_pricing_unavailable。",
+        "x-route-scopes": [
+          "platform"
+        ],
+        "servers": [
+          {
+            "url": "http://localhost:10011",
+            "description": "开发平台根入口"
+          }
+        ],
+        "security": [
+          {
+            "AdminBasic": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "display_name": {
+                            "type": "string"
+                          },
+                          "owned_by": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "model_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-permission": "pricing-write"
+      }
+    },
+    "/v1/admin/channels/{id}/sync-pricing/apply": {
+      "post": {
+        "tags": [
+          "模型渠道"
+        ],
+        "summary": "同步上游价格写入",
+        "description": "权限键 pricing-write。请求体 {spec_ids:[...]}，后端重新拉取上游价格后写入所选模型供货价。",
+        "x-route-scopes": [
+          "platform"
+        ],
+        "servers": [
+          {
+            "url": "http://localhost:10011",
+            "description": "开发平台根入口"
+          }
+        ],
+        "security": [
+          {
+            "AdminBasic": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "spec_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "display_name": {
+                            "type": "string"
+                          },
+                          "owned_by": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "model_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-permission": "pricing-write"
+      }
     }
   },
   "components": {
@@ -10782,24 +11227,6 @@
           "model": {
             "type": "string"
           },
-          "meter_unit": {
-            "type": "string"
-          },
-          "cost": {
-            "type": "string"
-          },
-          "cost_unit": {
-            "type": "string"
-          },
-          "default_supply": {
-            "type": "string"
-          },
-          "default_retail": {
-            "type": "string"
-          },
-          "max_quantity": {
-            "type": "integer"
-          },
           "status": {
             "type": "string"
           },
@@ -10813,21 +11240,6 @@
             "type": "string"
           },
           "upstream_model": {
-            "type": "string"
-          },
-          "billing_mode": {
-            "type": "string",
-            "enum": [
-              "usage",
-              "per_request",
-              "per_image"
-            ],
-            "description": "对话: per_request|usage; 生图: per_image|usage, 不交叉"
-          },
-          "price_json": {
-            "type": "string"
-          },
-          "supply_price_json": {
             "type": "string"
           },
           "priority": {
@@ -10861,13 +11273,6 @@
           "model",
           "public_model",
           "upstream_model",
-          "meter_unit",
-          "cost",
-          "cost_unit",
-          "default_supply",
-          "default_retail",
-          "max_quantity",
-          "billing_mode",
           "priority",
           "weight",
           "health_status",
@@ -10883,46 +11288,6 @@
           },
           "model": {
             "type": "string"
-          },
-          "meter_unit": {
-            "type": "string"
-          },
-          "cost": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "number"
-              }
-            ]
-          },
-          "cost_unit": {
-            "type": "string"
-          },
-          "default_supply": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "number"
-              }
-            ]
-          },
-          "default_retail": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "number"
-              }
-            ]
-          },
-          "max_quantity": {
-            "type": "integer",
-            "maximum": 10000
           },
           "status": {
             "type": "string",
@@ -10944,23 +11309,6 @@
           "capability": {
             "type": "string"
           },
-          "billing_mode": {
-            "type": "string",
-            "enum": [
-              "usage",
-              "per_request",
-              "per_image"
-            ],
-            "description": "对话: per_request|usage; 生图: per_image|usage, 不交叉"
-          },
-          "price_json": {
-            "type": "object",
-            "description": "usage 零售单价/1k：input/output/cache/thinking/tool"
-          },
-          "supply_price_json": {
-            "type": "object",
-            "description": "usage 供货单价/1k"
-          },
           "priority": {
             "type": "integer",
             "description": "小者优先，默认100"
@@ -10972,7 +11320,7 @@
         },
         "required": [],
         "additionalProperties": false,
-        "description": "字段多有缺省：public_model 缺省取 model，upstream_model 缺省取 public_model，app_code 缺省 chat，billing_mode 按应用缺省（对话 usage/生图 per_image），priority 缺省100，weight 缺省1，status 缺省 active，meter_unit 由计费模式派生。计费模式不交叉：对话 per_request|usage，生图 per_image|usage。"
+        "description": "渠道-模型关系：映射/优先级/权重/启停，不含价格（价格在价格管理按模型一份）。public_model 缺省取 model，upstream_model 缺省取 public_model，app_code 缺省 chat，priority 缺省100，weight 缺省1，status 缺省 active。"
       },
       "Summary": {
         "type": "object",

@@ -210,7 +210,7 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 		consumeNo := newID("consume")
 		priceSnapshot, err := json.Marshal(map[string]any{
 			"spec_id": q.SpecID, "channel_id": q.ChannelID, "spec_code": q.SpecCode,
-			"model": q.PublicModel, "upstream_model": q.UpstreamModel, "meter_unit": q.MeterUnit, "cost": q.Cost, "supply": q.Supply, "retail": q.Retail,
+			"model": q.PublicModel, "upstream_model": q.UpstreamModel, "meter_unit": modelhub.MeterUnitFor(q.BillingMode), "supply": q.Supply, "retail": q.Retail,
 			"billing_mode": q.BillingMode, "price_json": q.PriceJSON, "supply_price_json": q.SupplyPriceJSON,
 			"requested_count": in.RequestedCount,
 		})

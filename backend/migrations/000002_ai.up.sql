@@ -42,9 +42,10 @@ CREATE TABLE `channel` (
     CHECK (status IN ('active','disabled'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='平台模型渠道（一家上游多模型）';
 
--- 规格 = 渠道下的一个对外模型路由。public_model 对外/计价，upstream_model 调上游时使用
--- （模型映射，默认同名）。同一模型可挂多个渠道，由 internal/scheduler 按
--- priority（小者优先）/weight/健康冷却选路；健康字段只由调度模块维护。
+-- 规格 = 渠道下的一个对外模型路由，只存渠道-模型关系：public_model 对外名，
+-- upstream_model 调上游时使用（模型映射，默认同名）。同一模型可挂多个渠道，
+-- 由调度模块按 priority（小者优先）/weight/健康冷却选路；价格不在这里，
+-- 见 model_price（一模型一份价，多渠道共用）。
 CREATE TABLE `channel_spec` (
     id BIGINT NOT NULL AUTO_INCREMENT,
     `channel_id` BIGINT NOT NULL,
@@ -52,15 +53,6 @@ CREATE TABLE `channel_spec` (
     `spec_code` VARCHAR(64) NOT NULL,
     `public_model` VARCHAR(160) NOT NULL,
     `upstream_model` VARCHAR(160) NOT NULL,
-    `meter_unit` VARCHAR(32) NOT NULL,
-    `cost` BIGINT NOT NULL DEFAULT 0,
-    `cost_unit` VARCHAR(24) NOT NULL DEFAULT 'points',
-    `default_supply` BIGINT NOT NULL DEFAULT 0,
-    `default_retail` BIGINT NOT NULL DEFAULT 0,
-    `max_quantity` INT NOT NULL DEFAULT 1,
-    `billing_mode` VARCHAR(16) NOT NULL DEFAULT 'usage',
-    `price_json` JSON NULL,
-    `supply_price_json` JSON NULL,
     `priority` INT NOT NULL DEFAULT 100,
     `weight` INT NOT NULL DEFAULT 1,
     `health_status` VARCHAR(16) NOT NULL DEFAULT 'healthy',
@@ -72,31 +64,54 @@ CREATE TABLE `channel_spec` (
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     UNIQUE KEY uq_channel_id_spec_code (channel_id,spec_code),
+    UNIQUE KEY uq_channel_id_app_model (channel_id,app_code,public_model),
     UNIQUE KEY uq_channel_id_id (channel_id,id),
     KEY idx_route (app_code,public_model,status,priority),
     FOREIGN KEY (channel_id) REFERENCES `channel` (id),
     FOREIGN KEY (app_code) REFERENCES `app` (app_code),
-    CHECK (cost >= 0 AND default_supply >= 0 AND default_retail >= 0 AND max_quantity > 0),
     CHECK (status IN ('active','disabled') AND weight > 0 AND priority >= 0 AND consecutive_failures >= 0),
-    CHECK (health_status IN ('healthy','unhealthy','cooldown')),
-    CHECK ((app_code='chat' AND billing_mode IN ('usage','per_request')) OR (app_code='image' AND billing_mode IN ('per_image','usage')))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='模型规格：对外名/上游名映射、单位和价格；billing_mode usage=按量(price_json零售/supply_price_json供货，输入/输出/缓存/思考/工具每1k单价)，per_request=对话按次、per_image=生图按每张(default_supply/default_retail固定积分)；对话与生图计费模式不交叉';
+    CHECK (health_status IN ('healthy','unhealthy','cooldown'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='渠道-模型关系：映射/优先级/权重/健康/启停，不含价格';
 
+-- 模型价格：一模型一份价（app_code+public_model 唯一），多渠道共用。
+-- billing_mode usage=按量(price_json零售/supply_price_json供货，输入/输出/缓存/思考/工具每1k单价)，
+-- per_request=对话按次、per_image=生图按每张(default_supply/default_retail固定积分)；
+-- 对话与生图计费模式不交叉。max_quantity 为单次最大数量（生图张数）。
+CREATE TABLE `model_price` (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    `app_code` VARCHAR(64) NOT NULL,
+    `public_model` VARCHAR(160) NOT NULL,
+    `billing_mode` VARCHAR(16) NOT NULL DEFAULT 'usage',
+    `default_supply` BIGINT NOT NULL DEFAULT 0,
+    `default_retail` BIGINT NOT NULL DEFAULT 0,
+    `price_json` JSON NULL,
+    `supply_price_json` JSON NULL,
+    `max_quantity` INT NOT NULL DEFAULT 1,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_app_model (app_code,public_model),
+    FOREIGN KEY (app_code) REFERENCES `app` (app_code),
+    CHECK (default_supply >= 0 AND default_retail >= 0 AND max_quantity > 0),
+    CHECK ((app_code='chat' AND billing_mode IN ('usage','per_request')) OR (app_code='image' AND billing_mode IN ('per_image','usage')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='模型价格：一模型一份价，多渠道共用';
+
+-- 价格覆盖挂模型（model_price），不挂渠道规格：租户零售覆盖、平台供货/零售覆盖。
 CREATE TABLE `price_rule` (
     id BIGINT NOT NULL AUTO_INCREMENT,
     `scope` VARCHAR(16) NOT NULL,
     `scope_id` BIGINT NOT NULL,
-    `spec_id` BIGINT NOT NULL,
+    `model_price_id` BIGINT NOT NULL,
     `price_kind` VARCHAR(16) NOT NULL,
     `value` BIGINT NOT NULL,
     `revision` INT NOT NULL DEFAULT 1,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
-    UNIQUE KEY uq_scope_scope_id_spec_id_price_kind (scope,scope_id,spec_id,price_kind),
-    FOREIGN KEY (spec_id) REFERENCES `channel_spec` (id),
+    UNIQUE KEY uq_scope_scope_id_model_price_kind (scope,scope_id,model_price_id,price_kind),
+    FOREIGN KEY (model_price_id) REFERENCES `model_price` (id),
     CHECK (value >= 0 AND price_kind IN ('supply','retail')),
     CHECK ((scope = 'platform' AND scope_id = 0) OR (scope = 'tenant' AND scope_id > 0))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='规格价格覆盖';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='模型价格覆盖（挂模型不挂规格）';
 
 CREATE TABLE `ai_task` (
     id BIGINT NOT NULL AUTO_INCREMENT,

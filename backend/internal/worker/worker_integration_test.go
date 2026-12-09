@@ -62,10 +62,15 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 	if err := db.Table("channel").Select("id").Where("code=?", "worker-"+tag).Take(&channelRow).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Exec(`INSERT INTO model_price (app_code,public_model,billing_mode,default_supply,default_retail,max_quantity)
+ VALUES ('image','demo-model','per_image',3,5,1)
+ ON DUPLICATE KEY UPDATE billing_mode='per_image',default_supply=3,default_retail=5,max_quantity=1`).Error; err != nil {
+		t.Fatal(err)
+	}
 	var specID int64
 	if err := db.Exec(`INSERT INTO channel_spec
- (channel_id,app_code,spec_code,public_model,upstream_model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity,billing_mode)
- VALUES (?,'image','test','demo-model','demo-model','call',1,'points',3,5,1,'per_image')`, channelRow.ID).Error; err != nil {
+ (channel_id,app_code,spec_code,public_model,upstream_model)
+ VALUES (?,'image','test','demo-model','demo-model')`, channelRow.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Table("channel_spec").Select("id").Where("channel_id=? AND spec_code='test'", channelRow.ID).Scan(&specID).Error; err != nil {
@@ -93,7 +98,7 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Edit the catalogue after acceptance. Only subsequently submitted tasks use it.
-	if _, err := modelhub.SaveSpec(ctx, db, channelRow.ID, specID, modelhub.SpecInput{SpecCode: "test", AppCode: "image", Model: "next-model", MeterUnit: "call", Cost: "1", CostUnit: "points", DefaultSupply: "2", DefaultRetail: "4", MaxQuantity: 1, Status: "active", BillingMode: "per_image"}); err != nil {
+	if _, err := modelhub.SaveSpec(ctx, db, channelRow.ID, specID, modelhub.SpecInput{SpecCode: "test", AppCode: "image", Model: "next-model", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := modelhub.SaveChannel(ctx, db, channelRow.ID, modelhub.ChannelInput{Code: "worker-" + tag, ProviderType: "openai", Endpoint: "demo://next", SecretRef: "next-key", Status: "active"}); err != nil {

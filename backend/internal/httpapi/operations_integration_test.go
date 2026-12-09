@@ -117,7 +117,7 @@ func TestOperatingRules(t *testing.T) {
 	call("GET", ph, platformMenu, "", "", "", 401)
 	call("GET", ah, platformMenu, "", "owner", "", 404)
 	call("GET", ph, tenantMenu, "", account, "", 404)
-	has(call("GET", ph, platformMenu, "", account, "", 200), "image-prices", true)
+	has(call("GET", ph, platformMenu, "", account, "", 200), "pricing", true)
 	has(call("GET", ph, fmt.Sprintf("/t/%d/v1/admin/entry", a.ID), "", "", "", 200), `"scope":"tenant"`, true)
 	menu := call("GET", ah, tenantMenu, "", "owner", "", 200)
 	has(menu, "refund-contact", true)
@@ -244,7 +244,8 @@ func TestOperatingRules(t *testing.T) {
 		return id
 	}
 	channel := insert("INSERT INTO channel (code,provider_type,endpoint,secret_ref) VALUES (?,'test','local','test')", tag)
-	spec := insert("INSERT INTO channel_spec (channel_id,app_code,spec_code,public_model,upstream_model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity,billing_mode) VALUES (?,'image','one',?,?,'call',1,'points',3,5,4,'per_image')", channel, "M-"+tag, "M-"+tag)
+	spec := insert("INSERT INTO channel_spec (channel_id,app_code,spec_code,public_model,upstream_model) VALUES (?,'image','one',?,?)", channel, "M-"+tag, "M-"+tag)
+	insert("INSERT INTO model_price (app_code,public_model,billing_mode,default_supply,default_retail,max_quantity) VALUES ('image',?,'per_image',3,5,4)", "M-"+tag)
 	path := fmt.Sprintf("/v1/admin/image-prices/%d", spec)
 	call("PUT", ph, path, `{"supply_points":"4","retail_points":"8"}`, account, "", 204)
 	call("PUT", ah, path, `{"supply_points":"1","retail_points":"1"}`, "owner", "", 400)

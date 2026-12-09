@@ -155,6 +155,8 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		code, msg = 403, "domain_not_bound"
 	case errors.Is(err, modelhub.ErrSecretMissing):
 		code, msg = 400, "channel_secret_missing"
+	case errors.Is(err, modelhub.ErrPricingUnavailable):
+		code, msg = 502, "upstream_pricing_unavailable"
 	case errors.Is(err, modelhub.ErrUpstream):
 		code, msg = 502, "upstream_error"
 	case errors.Is(err, modelhub.ErrUpstreamUnreach):
