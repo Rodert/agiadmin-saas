@@ -26,8 +26,6 @@ const protocols = [
   { value: 'claude', label: 'Claude', endpoint: 'https://api.anthropic.com/v1' },
   { value: 'grok', label: 'Grok', endpoint: 'https://api.x.ai/v1' },
   { value: 'deepseek', label: 'DeepSeek', endpoint: 'https://api.deepseek.com' },
-  { value: 'gemini', label: 'Gemini', endpoint: '' },
-  { value: 'demo', label: '演示', endpoint: '' },
 ]
 const apps = [{ value: 'chat', label: '对话' }, { value: 'image', label: '生图' }]
 const meterUnits = [
@@ -57,7 +55,7 @@ const numericPrices = (prices) => Object.fromEntries(usageKeys.map(k => [k.value
 const billingLabel = (spec) => (spec.app_code || spec.capability) === 'image' ? '按张'
   : spec.billing_mode === 'per_request' ? '按次' : '按用量'
 const protocolOf = (channel) => channel.vendor || channel.provider_type || ''
-const protocolLabel = (channel) => protocols.find(p => p.value === protocolOf(channel))?.label || protocolOf(channel) || '—'
+const protocolLabel = (channel) => protocolOf(channel) === 'demo' ? '演示渠道' : protocols.find(p => p.value === protocolOf(channel))?.label || protocolOf(channel) || '—'
 const appLabel = (value) => apps.find(a => a.value === value)?.label || value || '—'
 const meterLabel = (value) => meterUnits.find(m => m.value === value)?.label || value || '—'
 const keyMasked = (channel) => channel.api_key_masked || channel.key_masked || channel.masked_key
@@ -108,9 +106,9 @@ const channelDraft = ref({})
 function openChannel(channel = null) {
   channelDraft.value = channel ? {
     id: channel.id, code: channel.code, name: channel.name || '',
-    provider_type: protocolOf(channel) || 'openai', route_kind: channel.route_kind || 'official',
+    provider_type: protocolOf(channel) || 'openai', remark: channel.remark || '',
     endpoint: channel.endpoint || '', api_key: '', status: channel.status || 'active',
-  } : { id: null, code: '', name: '', provider_type: 'openai', route_kind: 'official', endpoint: '', api_key: '', status: 'active' }
+  } : { id: null, code: '', name: '', provider_type: 'openai', remark: '', endpoint: '', api_key: '', status: 'active' }
   channelDialog.value = true
   error.value = ''
 }
@@ -120,7 +118,7 @@ async function saveChannel() {
   const draft = channelDraft.value
   const payload = {
     code: draft.code.trim(), name: draft.name.trim(),
-    provider_type: draft.provider_type, route_kind: draft.route_kind,
+    provider_type: draft.provider_type, remark: draft.remark.trim(),
     endpoint: draft.endpoint.trim(), status: draft.status,
   }
   // Key is write-only: blank on edit keeps the stored key. The list only
@@ -315,12 +313,12 @@ onMounted(() => loadChannels(false))
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="loading" role="status">正在加载渠道…</p>
     <table v-else class="simple-table">
-      <thead><tr><th>渠道</th><th>协议</th><th>类型</th><th>地址</th><th>API Key</th><th>状态</th><th class="right">操作</th></tr></thead>
+      <thead><tr><th>渠道</th><th>协议</th><th>备注</th><th>地址</th><th>API Key</th><th>状态</th><th class="right">操作</th></tr></thead>
       <tbody>
         <tr v-for="channel in channels" :key="channel.id" :class="{ current: String(channel.id) === String(selectedId) }">
           <td>{{ channel.name || channel.code }}<div class="muted small">{{ channel.code }}<span v-if="channel.model_count != null"> · {{ channel.model_count }} 个模型</span></div></td>
           <td>{{ protocolLabel(channel) }}</td>
-          <td>{{ channel.route_kind === 'relay' ? '中转' : '官方直连' }}</td>
+          <td>{{ channel.remark || '—' }}</td>
           <td class="endpoint">{{ channel.endpoint }}</td>
           <td class="key">{{ keyMasked(channel) }}</td>
           <td><span class="tag" :class="{ 'tag-disabled': channel.status !== 'active' }">{{ statusLabel(channel.status) }}</span>
@@ -382,11 +380,7 @@ onMounted(() => loadChannels(false))
         :placeholder="protocols.find(p => p.value === channelDraft.provider_type)?.endpoint || 'https://…/v1'" /></label>
       <label>API Key<ElInput v-model="channelDraft.api_key" type="password" autocomplete="new-password"
         :placeholder="channelDraft.id ? '留空保持不变，列表只显示掩码' : '上游 API Key，列表只显示掩码'" /></label>
-      <label>渠道类型
-        <select v-model="channelDraft.route_kind" class="field-select">
-          <option value="official">官方直连</option><option value="relay">中转</option>
-        </select>
-      </label>
+      <label>备注<ElInput v-model="channelDraft.remark" maxlength="255" placeholder="手工填写，如官方直连、中转 A" /></label>
       <label>状态
         <select v-model="channelDraft.status" class="field-select">
           <option value="active">启用</option><option value="disabled">停用</option>

@@ -44,7 +44,7 @@ type Channel struct {
 	Name             string `json:"name"`
 	ProviderType     string `json:"provider_type"`
 	Vendor           string `json:"vendor"` // alias of provider_type for protocol routing
-	RouteKind        string `json:"route_kind"`
+	Remark           string `json:"remark"`
 	Endpoint         string `json:"endpoint"`
 	Status           string `json:"status"`
 	HasSecret        bool   `json:"has_secret"`
@@ -59,7 +59,7 @@ type ChannelInput struct {
 	AppCode      string `json:"app_code"` // legacy, ignored: app lives on the spec
 	ProviderType string `json:"provider_type"`
 	Vendor       string `json:"vendor"`
-	RouteKind    string `json:"route_kind"`
+	Remark       string `json:"remark"`
 	Endpoint     string `json:"endpoint"`
 	SecretRef    string `json:"secret_ref"`
 	Secret       string `json:"secret"`
@@ -92,7 +92,7 @@ func MaskSecret(secretRef string) string {
 	return secret[:4] + "****" + secret[len(secret)-4:]
 }
 
-const channelColumns = `c.id,c.code,c.name,c.provider_type,c.provider_type AS vendor,c.route_kind,c.endpoint,c.status,
+const channelColumns = `c.id,c.code,c.name,c.provider_type,c.provider_type AS vendor,c.remark,c.endpoint,c.status,
  CASE WHEN c.secret_ref='' THEN 0 ELSE 1 END AS has_secret,
  CASE WHEN c.secret_ref='' THEN 0 ELSE 1 END AS secret_configured,
  (SELECT COUNT(*) FROM channel_spec s WHERE s.channel_id=c.id) AS model_count`
@@ -153,10 +153,7 @@ func SaveChannel(ctx context.Context, db *gorm.DB, id int64, in ChannelInput) (C
 	if in.ProviderType == "" {
 		in.ProviderType = strings.TrimSpace(in.Vendor)
 	}
-	in.RouteKind = strings.TrimSpace(in.RouteKind)
-	if in.RouteKind == "" {
-		in.RouteKind = "official"
-	}
+	in.Remark = strings.TrimSpace(in.Remark)
 	in.Endpoint = strings.TrimSpace(in.Endpoint)
 	secret := strings.TrimSpace(in.Secret)
 	if secret == "" {
@@ -172,18 +169,18 @@ func SaveChannel(ctx context.Context, db *gorm.DB, id int64, in ChannelInput) (C
 	if utf8.RuneCountInString(in.Code) < 1 || utf8.RuneCountInString(in.Code) > 64 ||
 		utf8.RuneCountInString(in.Name) > 120 ||
 		utf8.RuneCountInString(in.ProviderType) < 1 || utf8.RuneCountInString(in.ProviderType) > 64 ||
-		(in.RouteKind != "official" && in.RouteKind != "relay") ||
+		utf8.RuneCountInString(in.Remark) > 255 ||
 		utf8.RuneCountInString(in.Endpoint) < 1 || utf8.RuneCountInString(in.Endpoint) > 512 ||
 		utf8.RuneCountInString(secret) > 512 || (in.Status != "active" && in.Status != "disabled") {
 		return Channel{}, ErrInput
 	}
 	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if id == 0 {
-			return tx.Exec(`INSERT INTO channel (code,name,provider_type,route_kind,endpoint,secret_ref,status)
-			 VALUES (?,?,?,?,?,?,?)`, in.Code, in.Name, in.ProviderType, in.RouteKind, in.Endpoint, secret, in.Status).Error
+			return tx.Exec(`INSERT INTO channel (code,name,provider_type,remark,endpoint,secret_ref,status)
+			 VALUES (?,?,?,?,?,?,?)`, in.Code, in.Name, in.ProviderType, in.Remark, in.Endpoint, secret, in.Status).Error
 		}
 		updates := map[string]any{"code": in.Code, "name": in.Name, "provider_type": in.ProviderType,
-			"route_kind": in.RouteKind, "endpoint": in.Endpoint, "status": in.Status}
+			"remark": in.Remark, "endpoint": in.Endpoint, "status": in.Status}
 		if secret != "" { // empty keeps the stored key
 			updates["secret_ref"] = secret
 		}

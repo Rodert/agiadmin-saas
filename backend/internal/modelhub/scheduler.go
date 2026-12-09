@@ -31,7 +31,6 @@ type Route struct {
 	UpstreamModel   string
 	SpecCode        string
 	ProviderType    string
-	RouteKind       string
 	Endpoint        string
 	SecretRef       string
 	MeterUnit       string
@@ -127,7 +126,7 @@ func (s *router) randInt(n int) int {
 func (s *router) candidates(ctx context.Context, q Query) ([]Route, error) {
 	query := s.DB.WithContext(ctx).Table("channel_spec s").
 		Select(`s.id AS spec_id,s.channel_id,s.app_code,s.public_model,s.upstream_model,s.spec_code,
-		 c.provider_type,c.route_kind,c.endpoint,c.secret_ref,s.meter_unit,s.cost,s.cost_unit,
+		 c.provider_type,c.endpoint,c.secret_ref,s.meter_unit,s.cost,s.cost_unit,
 		 s.default_supply,s.default_retail,s.max_quantity,COALESCE(s.price_json,'{}') AS price_json,
 		 COALESCE(s.supply_price_json,'{}') AS supply_price_json,s.billing_mode,
 		 s.priority,s.weight,s.health_status,s.cooldown_until,s.consecutive_failures`).

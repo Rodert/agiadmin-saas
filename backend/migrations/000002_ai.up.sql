@@ -44,14 +44,13 @@ CREATE TABLE `channel` (
     `code` VARCHAR(64) NOT NULL,
     `name` VARCHAR(120) NOT NULL DEFAULT '',
     `provider_type` VARCHAR(64) NOT NULL,
-    `route_kind` VARCHAR(16) NOT NULL DEFAULT 'official',
+    `remark` VARCHAR(255) NOT NULL DEFAULT '',
     `endpoint` VARCHAR(512) NOT NULL,
     `secret_ref` VARCHAR(512) NOT NULL DEFAULT '',
     `status` VARCHAR(16) NOT NULL DEFAULT 'active',
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     UNIQUE KEY uq_code (code),
-    CHECK (route_kind IN ('official','relay')),
     CHECK (status IN ('active','disabled'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='平台模型渠道（一家上游多模型）';
 

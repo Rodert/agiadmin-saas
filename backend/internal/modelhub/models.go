@@ -19,7 +19,6 @@ type AvailableModel struct {
 	Capability    string `json:"capability"`
 	Vendor        string `json:"vendor"`
 	ProviderType  string `json:"provider_type"`
-	RouteKind     string `json:"route_kind"`
 	BillingMode   string `json:"billing_mode"`
 	DefaultRetail string `json:"default_retail"`
 	DefaultSupply string `json:"default_supply"`
@@ -32,7 +31,7 @@ type AvailableModel struct {
 // route that is not cooling down, then lowest priority / highest weight.
 const representativeSpecs = `
  SELECT * FROM (
-  SELECT s.id,s.spec_code,s.public_model,s.app_code,c.provider_type,c.route_kind,
+  SELECT s.id,s.spec_code,s.public_model,s.app_code,c.provider_type,
    s.billing_mode,s.default_retail,s.default_supply,COALESCE(s.price_json,'{}') AS price_json,
    s.max_quantity,
    COUNT(*) OVER (PARTITION BY s.app_code,s.public_model) AS channel_count,
@@ -47,7 +46,7 @@ const representativeSpecs = `
 func ListAvailableModels(ctx context.Context, db *gorm.DB) ([]AvailableModel, error) {
 	result := []AvailableModel{}
 	err := db.WithContext(ctx).Raw(`SELECT id,id AS spec_id,spec_code,public_model AS model,public_model,
-	 app_code,app_code AS capability,provider_type AS vendor,provider_type,route_kind,
+	 app_code,app_code AS capability,provider_type AS vendor,provider_type,
 	 billing_mode,default_retail,default_supply,price_json,max_quantity,channel_count
 	 FROM (` + representativeSpecs + `) models ORDER BY provider_type,public_model`).Scan(&result).Error
 	return result, err

@@ -6685,12 +6685,9 @@
           "vendor": {
             "type": "string"
           },
-          "route_kind": {
+          "remark": {
             "type": "string",
-            "enum": [
-              "official",
-              "relay"
-            ]
+            "maxLength": 255
           },
           "has_secret": {
             "type": "boolean"
@@ -6740,12 +6737,9 @@
           "vendor": {
             "type": "string"
           },
-          "route_kind": {
+          "remark": {
             "type": "string",
-            "enum": [
-              "official",
-              "relay"
-            ]
+            "maxLength": 255
           },
           "secret": {
             "type": "string",
