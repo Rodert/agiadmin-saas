@@ -1,1 +1,112 @@
 # agiadmin-saas
+
+多租户 AI 应用平台。后端采用 Go 模块化单体，关系数据保存在 MySQL，Redis 用于短时请求限流。[当前进度与验收清单](docs/progress.md) · [设计锁定清单](docs/design-lock-checklist.md) · [生产部署](docs/deployment.md)
+
+## 项目目录
+
+| 目录 | 职责 |
+| --- | --- |
+| `backend/migrations` | 十一个版本的 MySQL 迁移，覆盖商业 MVP 业务与后台系统表。迁移器另建 `schema_migrations` 跟踪版本 |
+| `backend/cmd/agiadmin` | HTTP 服务、Worker、建库、人工开站及授权命令的统一入口 |
+| `backend/internal/httpapi` | HTTP 路由、请求校验、会话认证、访问日志 |
+| `backend/internal/tenant`、`identity`、`app` | 租户归属与开站、终端用户会话、应用授权与会员准入 |
+| `backend/internal/task`、`backend/internal/billing`、`backend/internal/provider`、`backend/internal/worker` | 任务受理、积分预占、任务详情与历史、模型报价、Provider 接口、Worker 重试/死信、客服联系方式配置 |
+| `backend/payment` | 独立的支付包，按支付标识下单、查单、验签和登记实收 |
+| `backend/internal/system` | 平台与租户作用域的角色菜单（两级分组）、参数、审计/登录日志、在线会话和监控 |
+| `backend/internal/commerce`、`modelgate`、`assetstore` | 租户自收商业运营（订单、兑换码、分销、会员、财务调整）、厂商模型网关、资产存储与保留清理 |
+| `backend/internal/config`、`database` | 环境配置、MySQL 连接池和 GORM 设置 |
+| `frontend` | 平台/租户管理后台与 PC/H5 用户端，共用 Vue 工程 |
+| `miniprogram`、`mobile` | 小程序、手机端预留目录 |
+
+HTTP 层确定租户和用户，再把这两个 ID 交给业务包。业务包接收 context 和 GORM 连接，直接操作本域的表。一次开站或注册所需的写入共用一个本地事务。访问日志带请求 ID、方法、路径、状态和耗时，数据库日志记录慢查询和错误并隐藏绑定参数。
+
+## Docker Compose 本地部署
+
+装好 Docker（含 Compose v2）后，克隆代码直接启动，不需要脚本、不需要先建 `.env`：
+
+```sh
+git clone -b dev-muse https://github.com/Rodert/agiadmin-saas.git
+cd agiadmin-saas
+docker compose up -d --build
+```
+
+Compose 会依次启动 MySQL、Redis、迁移、初始化种子（`init` 服务）、API、Worker 和前端。所有环境变量都有默认值，`.env` 只是可选覆盖（改端口、密码、密钥等）。
+
+| 入口 | 地址 | 初始账号 | 初始密码 |
+| --- | --- | --- | --- |
+| 平台后台 | `http://localhost:5173/platform` | `admin` | `admin123456` |
+| 演示租户后台 | `http://demo.localhost:5173/tenant` | `admin` | `admin123456` |
+| 用户端 | `http://demo.localhost:5173/app` | 自助注册 | — |
+| API 就绪检查 | `http://localhost:8080/health/ready` | | |
+
+初始密码首次登录必须修改，新密码不能与初始密码相同；改密前除入口信息与改密接口外，其他管理接口返回 403 `must_change_password`。初始化种子幂等：重复 `docker compose up` 不会重置已修改的密码。普通用户自助注册不强制改密。
+
+如果本机的 `localhost:5173` 已被其他服务占用，平台入口也可以使用 `http://127.0.0.1:5173/platform`。演示租户仍使用 `http://demo.localhost:5173/tenant`。也可以在 `http://localhost:5173/tenant` 输入租户 ID。演示规格按实际交付张数计费，默认每张供货 3 积分、零售 5 积分。演示 Worker 会生成 `demo://` 结果用于走通流程，不调用真实模型。
+
+```sh
+docker compose ps -a                    # 查看服务和一次性迁移/初始化结果
+docker compose logs -f api worker frontend # 查看接口、Worker 与前端日志
+docker compose up -d --build            # 修改代码后重建
+docker compose down                     # 停止，保留数据库卷
+docker compose down -v                  # 停止并清空数据，下次启动重新初始化
+```
+
+前端源码挂载到 Vite 容器，编辑 `frontend/src` 可热更新。默认端口只监听本机，可用 `.env` 里的 `WEB_PORT`、`API_PORT`、`MYSQL_PORT`、`REDIS_PORT` 调整。
+
+## 网页管理后台
+
+管理员凭据仅保存在当前页面内存中，刷新后需重新登录。
+
+`src/layout/AdminLayout.vue` 接收菜单、标题和内容插槽。`src/views` 放业务页，平台和租户共用 `src/components/CrudTable.vue`。新业务页在 `src/main.js` 注册路由，在对应建库 SQL 中登记菜单、按钮和初始授权，业务接口校验相应权限键。管理员权限来自按平台或租户作用域隔离的角色与菜单关系，内置负责人和看板查看员角色，角色页可勾选页面和具体操作，管理员页可更换账号的角色。角色授权修改在下一次请求生效。看板查看员可查看本入口汇总和修改本人密码。负责人还可管理本入口的数据、账号和设置。
+
+开发代理通过 `API_TARGET` 指定 Go 地址，默认 `http://127.0.0.1:8080`。生产执行 `npm run build` 后部署 `frontend/dist`，静态资源从 `/assets/` 提供，后台页面及其子路径回退到 `index.html`。`/v1/*` 和 `/t/{id}/v1/*` 转发到 Go 并保留原始 Host 和路径。生产入口使用 HTTPS。
+
+## 后端接口文档
+
+所有已注册的 HTTP 操作集中在一份 [OpenAPI 3.0.3 契约](backend/docs/openapi.json)。按标签可查看入口、认证、权限键、路径与查询参数、请求体、响应结构和错误码。设计口径见[设计锁定清单](docs/design-lock-checklist.md)，表结构见[数据库设计](docs/database.md)；旧设计评审稿已废弃。
+
+在仓库根目录启动独立的 Swagger UI 文档服务，浏览器打开 `http://localhost:8081`。可用 `DOCS_PORT` 调整端口。页面用于浏览契约，示例请求可用自己的 HTTP 客户端发送到开发 API。
+
+```sh
+docker compose --profile docs up -d api-docs
+```
+
+平台管理员在平台 Host 使用 Basic 认证。租户可走本站子域名、已验独立域名或平台域名下的 `/t/{租户ID}`。租户管理员使用本站 Basic 凭据，普通用户使用本站登录返回的 Bearer Token。下面两个请求可核对本机入口。
+
+```sh
+curl http://localhost:8080/v1/admin/entry
+curl -H 'Host: demo.localhost' http://localhost:8080/v1/site
+```
+
+在 `backend` 目录用 Go 1.25 执行以下检查。第一条运行实际注册逻辑，双向核对文档里的作用域、方法和路径。第二条用固定版本的 Go 工具检查规范、引用和示例。修改 JSON 字段或响应状态时，同步更新契约，再运行对应的业务测试。
+
+```sh
+go test ./internal/httpapi -run TestOpenAPIRoutes
+go run github.com/getkin/kin-openapi/cmd/validate@v0.133.0 docs/openapi.json
+```
+
+## 支付模块
+
+业务方可直接导入 `agiadmin/backend/payment`。初始化传入 GORM 连接、网关适配器、HTTPS 回调地址、凭据读取函数，以及可选的实收处理函数。租户自收商户配置写入 `payment_merchant`（`owner_type=tenant`），每个可选支付方式在 `payment_merchant_method` 中配置独立的 `payment_key`。比如 `epay-a-alipay` 与 `epay-b-alipay` 可同时启用，调用时精确指定一个。
+
+| 适配器 | 首版配置 |
+| --- | --- |
+| `payment.Alipay{}` | 支付宝电脑网站支付、CNY、网关地址、应用 ID、卖家 ID、应用私钥和支付宝公钥 |
+| `payment.EasyPay{}` | 易支付 MD5 协议、网关根地址、商户号、签名密钥。支付宝、微信及自定义方式分别填写网关的 `upstream_type`。按商户约定填写交易币种和小数位数 |
+
+`ListMethods` 返回本站可用标识。调用方按业务订单生成幂等请求键，调用 `CreatePayment` 取支付单号和收银台 URL。查询用 `GetPayment`。回调入口把 GET 查询或 POST 表单单独解析后传给 `HandleNotify`，处理成功时应答 `success`。充值和会员等模块通过 `OnPaid` 接收实收，按业务订单去重。处理失败可调用 `RetryDelivery` 从实收表重试。支付包的测试可用 `go test ./payment` 运行，数据库集成测试使用下文的独立测试库。
+
+管理端商业运营页已可配置商户与支付方式，充值、会员、兑换码与分销履约已接入；真实商户下单、回调与查单需在部署环境联调。系统不提供退款功能，退款由客服线下处理并登记财务调整账。
+
+## 修改和验证
+
+当前处于开发阶段。修改表结构时直接整理 `backend/migrations` 中尚未正式发布的建库 SQL，并在独立空库上验证。一键启动仍按文件编号执行迁移。正式发版后，新增结构变更使用递增的 `.up.sql` 文件，保留已发布的迁移。迁移通过数据库锁串行执行。MySQL 多条 DDL 中途失败会留下 dirty 记录，应先核对已落地的语句与备份，再修复并校正版本。
+
+单元测试不依赖服务。在仓库根目录运行下面的命令，可在 Go 1.25 容器里测试和检查后端，无需本机安装 Go。集成测试连接 Redis 和已迁移的独立 MySQL 测试库，可通过 `MYSQL_TEST_DATABASE` 指定库名。集成测试会写入租户、用户、账本和队列作业，运行时由测试自身领取作业。
+
+```sh
+docker run --rm -v "$PWD/backend:/src" -w /src golang:1.25-alpine sh -c 'go test ./... && go vet ./...'
+go test -p 1 -tags integration -count=1 ./...
+```
+
+当前已完成平台与租户隔离、用户会话、两级分组角色菜单、商业运营（租户自收、兑换码、分销提现、付费会员、财务调整）、模型网关与按量/按张计价、任务受理与双边积分预占结算、Worker 重试/死信。部门、岗位、公告、字典、代码生成等非核心通用后台已删除。当前前端交付平台后台、租户后台和 PC/H5 用户端（`/app`）；小程序和手机端暂缓。真实商户、模型密钥、OSS 与域名需在部署环境配置后联调。

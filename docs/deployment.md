@@ -1,0 +1,34 @@
+# 生产部署
+
+## 组件
+- MySQL 8、Redis 7、Go API、Go Worker、Vue 静态前端、HTTPS 反向代理。
+- 租户域名与平台域名都指向反向代理；代理必须保留原始 `Host`，并转发 `/v1/*`、`/t/{id}/v1/*` 到 API。
+- 前端构建产物部署到静态目录，`/platform`、`/tenant`、`/app` 及子路径回退到 `index.html`。
+
+## 必填环境变量
+见根目录 `.env.example`。真实密钥只放部署环境或密钥管理系统，不入仓：
+- 模型渠道 `secret_ref` 指向的环境变量名，例如 `OPENAI_API_KEY`。
+- 支付商户 `credential_ref` 指向的环境变量名，值为 JSON：`{"secret":"...","private_key":"...","provider_public_key":"..."}`；微信需在 JSON 中提供 APIv3 密钥与商户私钥等字段（见微信适配器说明）。
+- `PAYMENT_NOTIFY_URL` 必须是公网 HTTPS 回调地址。
+
+## 初始账号
+本地 Docker Compose（根目录 `compose.yaml`）直接 `docker compose up -d --build` 即可，`init` 服务幂等创建固定初始账号：平台管理员 `admin` / `admin123456`，演示租户（`demo`）管理员 `admin` / `admin123456`。首次登录强制改密，重复启动不会重置已改密码。
+生产部署（`compose.prod.yaml`）不要使用默认密钥：在 `.env` 覆盖 `MYSQL_PASSWORD`、`MYSQL_ROOT_PASSWORD`、`TOKEN_SECRET` 等，并用环境变量注入初始密码初始化：
+- `PLATFORM_ADMIN_PASSWORD=<强密码> agiadmin create-platform-admin -account admin`
+- `TENANT_ADMIN_PASSWORD=<强密码> agiadmin create-tenant -sn <编码> -name <站名> -admin admin`
+- 普通用户在租户站点自助注册（邮箱或手机号），无需预置。
+
+所有管理员创建入口（初始化命令、平台后台开租户、管理员管理页新增）设置的都是初始密码：首次登录必须修改，新密码不能与初始密码相同；改密前除入口信息与改密接口外，其他管理接口返回 403 `must_change_password`。普通用户自助注册不强制改密。
+
+## 上线顺序
+1. 备份数据库；在独立空库执行 `agiadmin migrate` 验证迁移可重建。
+2. 部署 API 与 Worker，检查 `/health/ready`。
+3. 部署前端与 HTTPS 证书，确认平台域名、租户子域名、独立域名 Host 透传。
+4. 平台管理员手动开租户、登记年费、绑定并验证域名、配置模型渠道与价格。
+5. 租户管理员配置自有支付商户、充值套餐、会员、分销与存储保留策略。
+6. 租户对公采购供货积分，平台管理员手动上分并填写凭证。
+
+## 运维
+- 每日备份 MySQL 与 OSS；定期恢复演练。
+- 监控 API/Worker 健康、任务 dead/unknown、支付回调失败、供货积分低水位、OSS 用量。
+- 日志不得记录密码、API Key、支付密钥或完整提示词。

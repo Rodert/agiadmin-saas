@@ -1,0 +1,7 @@
+*
+!package.json
+!package-lock.json
+!.npmrc
+!index.html
+!vite.config.js
+!src/

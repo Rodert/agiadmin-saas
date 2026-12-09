@@ -1,0 +1,151 @@
+/* Self-contained styles for the PC/H5 user app (imported by UserApp.vue).
+   Everything is scoped under .uapp so it cannot leak into the admin UI. */
+.uapp {
+  --u-brand: #12644e;
+  --u-brand-dark: #104d3e;
+  --u-ink: #192c2b;
+  --u-muted: #586b65;
+  --u-line: #dce4df;
+  --u-bg: #f5f7f6;
+  --u-card: #fff;
+  --u-danger: #a12f29;
+  font-family: Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--u-ink);
+  background: var(--u-bg);
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.uapp *, .uapp *::before, .uapp *::after { box-sizing: border-box; }
+.uapp a { color: var(--u-brand); text-underline-offset: 3px; }
+.uapp h1, .uapp h2, .uapp h3 { margin: 0; letter-spacing: -.02em; }
+.uapp p { line-height: 1.65; }
+.uapp button { font: inherit; cursor: pointer; }
+.uapp button:disabled { cursor: not-allowed; opacity: .55; }
+
+.u-topbar {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; gap: 16px;
+  padding: 12px clamp(16px, 4vw, 40px);
+  background: color-mix(in srgb, var(--u-card) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--u-line);
+}
+.u-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; min-width: 0; }
+.u-brand img { width: 32px; height: 32px; object-fit: contain; border-radius: 8px; }
+.u-brand .u-mark { flex: none; width: 26px; height: 26px; border: 6px solid var(--u-brand); border-top-right-radius: 12px; border-bottom-left-radius: 12px; }
+.u-brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u-topbar .u-spacer { flex: 1; }
+.u-points-chip {
+  border: 1px solid var(--u-line); background: var(--u-bg); border-radius: 999px;
+  padding: 6px 14px; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.u-points-chip strong { color: var(--u-brand); }
+.u-account { color: var(--u-muted); font-size: 14px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.u-shell { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 24px; max-width: 1240px; margin: 0 auto; padding: 24px clamp(16px, 4vw, 40px) 48px; }
+.u-nav { display: flex; flex-direction: column; gap: 6px; align-self: start; position: sticky; top: 76px; }
+.u-nav button {
+  text-align: left; border: 1px solid transparent; background: transparent; color: var(--u-ink);
+  padding: 11px 14px; border-radius: 10px; font-size: 15px;
+}
+.u-nav button:hover { background: #edf3ef; }
+.u-nav button.active { background: var(--u-brand); color: #fff; font-weight: 600; }
+.u-main { min-width: 0; display: grid; gap: 16px; align-content: start; }
+
+.u-card { background: var(--u-card); border: 1px solid var(--u-line); border-radius: 14px; padding: clamp(18px, 3vw, 28px); }
+.u-card > h2 { font-size: 18px; margin-bottom: 6px; }
+.u-card > .u-sub { margin: 0 0 18px; color: var(--u-muted); font-size: 14px; }
+.u-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+.u-metrics { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.u-metric { border: 1px solid var(--u-line); border-radius: 12px; padding: 16px 18px; background: var(--u-card); }
+.u-metric span { color: var(--u-muted); font-size: 13px; }
+.u-metric strong { display: block; margin-top: 6px; font-size: 26px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+.u-form { display: grid; gap: 8px; }
+.u-form label { margin-top: 8px; font-size: 14px; font-weight: 600; }
+.u-input, .u-select, .u-textarea {
+  width: 100%; min-height: 42px; border: 1px solid #c8d4cf; border-radius: 8px;
+  background: #fff; color: inherit; padding: 9px 12px; font: inherit;
+}
+.u-textarea { resize: vertical; line-height: 1.55; }
+.u-input:focus, .u-select:focus, .u-textarea:focus { outline: 2px solid color-mix(in srgb, var(--u-brand) 45%, transparent); border-color: var(--u-brand); }
+.u-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.u-row > .u-grow { flex: 1; min-width: 160px; }
+
+.u-btn {
+  border: 1px solid var(--u-line); background: var(--u-card); color: var(--u-ink);
+  border-radius: 9px; padding: 9px 18px; min-height: 42px; font-size: 15px;
+}
+.u-btn:hover:not(:disabled) { border-color: var(--u-brand); color: var(--u-brand); }
+.u-btn.primary { background: var(--u-brand); border-color: var(--u-brand); color: #fff; font-weight: 600; }
+.u-btn.primary:hover:not(:disabled) { background: var(--u-brand-dark); color: #fff; }
+.u-btn.danger:hover:not(:disabled) { border-color: var(--u-danger); color: var(--u-danger); }
+.u-btn.small { min-height: 34px; padding: 5px 12px; font-size: 14px; }
+.u-link-btn { border: 0; background: none; padding: 4px; color: var(--u-brand); font-size: 14px; }
+
+.u-error { color: var(--u-danger); font-size: 14px; margin: 8px 0; overflow-wrap: anywhere; }
+.u-notice { color: var(--u-brand); font-size: 14px; margin: 8px 0; overflow-wrap: anywhere; }
+.u-muted { color: var(--u-muted); font-size: 14px; }
+.u-empty { color: var(--u-muted); font-size: 14px; padding: 18px 0; text-align: center; }
+.u-banner { display: flex; gap: 12px; align-items: center; justify-content: space-between; border: 1px solid #e5c4c1; background: #fdf1f0; color: var(--u-danger); border-radius: 12px; padding: 12px 16px; font-size: 14px; }
+
+.u-auth-wrap { max-width: 1080px; margin: 0 auto; padding: clamp(24px, 6vh, 64px) 16px 48px; display: grid; grid-template-columns: 1.1fr minmax(300px, 420px); gap: 32px; align-items: center; }
+.u-hero h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.2; }
+.u-hero p { color: var(--u-muted); max-width: 34em; }
+.u-hero ul { padding-left: 1.2em; color: var(--u-muted); line-height: 2; }
+.u-tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+.u-tabs button { flex: 1; border: 1px solid var(--u-line); background: var(--u-bg); border-radius: 9px; padding: 10px; font-size: 15px; }
+.u-tabs button.active { background: var(--u-brand); border-color: var(--u-brand); color: #fff; font-weight: 600; }
+
+.u-chat-log { display: grid; gap: 14px; max-height: 56vh; overflow-y: auto; padding: 4px 2px 12px; }
+.u-msg { max-width: 86%; padding: 12px 16px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 15px; }
+.u-msg.user { justify-self: end; background: var(--u-brand); color: #fff; border-bottom-right-radius: 4px; }
+.u-msg.assistant { justify-self: start; background: var(--u-bg); border: 1px solid var(--u-line); border-bottom-left-radius: 4px; }
+.u-msg .u-who { display: block; font-size: 12px; opacity: .75; margin-bottom: 4px; }
+
+.u-choices { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); }
+.u-choice { text-align: left; border: 1px solid var(--u-line); background: var(--u-card); border-radius: 12px; padding: 16px; display: grid; gap: 6px; }
+.u-choice:hover { border-color: var(--u-brand); }
+.u-choice.selected { border-color: var(--u-brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--u-brand) 35%, transparent); }
+.u-choice strong { font-size: 16px; overflow-wrap: anywhere; }
+.u-choice span { color: var(--u-muted); font-size: 13px; overflow-wrap: anywhere; }
+.u-choice .u-price { color: var(--u-brand); font-size: 15px; font-weight: 600; }
+
+.u-list { display: grid; }
+.u-list-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 2px; border-bottom: 1px solid var(--u-line); font-size: 14px; }
+.u-list-row:last-child { border-bottom: 0; }
+.u-list-row .u-main-cell { min-width: 0; overflow-wrap: anywhere; }
+.u-list-row .u-main-cell small { display: block; color: var(--u-muted); margin-top: 2px; overflow-wrap: anywhere; }
+.u-amount { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+.u-amount.plus { color: var(--u-brand); }
+.u-amount.minus { color: var(--u-danger); }
+.u-tag { display: inline-block; border: 1px solid var(--u-line); border-radius: 999px; padding: 2px 10px; font-size: 12px; color: var(--u-muted); white-space: nowrap; }
+.u-tag.ok { color: var(--u-brand); border-color: var(--u-brand); }
+.u-tag.bad { color: var(--u-danger); border-color: var(--u-danger); }
+
+.u-images { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); }
+.u-images figure { margin: 0; border: 1px solid var(--u-line); border-radius: 12px; overflow: hidden; background: var(--u-bg); }
+.u-images img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.u-images figcaption { padding: 8px 12px; font-size: 13px; color: var(--u-muted); overflow-wrap: anywhere; }
+.u-qr { width: min(240px, 70vw); aspect-ratio: 1; object-fit: contain; border: 1px solid var(--u-line); border-radius: 12px; background: #fff; }
+.u-secret { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; background: var(--u-bg); border: 1px dashed var(--u-brand); border-radius: 10px; padding: 12px 14px; font-size: 14px; }
+.u-poster { max-width: 360px; border-radius: 16px; padding: 28px 24px; color: #fff; background: linear-gradient(150deg, var(--u-brand), var(--u-brand-dark)); display: grid; gap: 12px; }
+.u-poster h3 { font-size: 24px; }
+.u-poster .u-poster-link { word-break: break-all; font-size: 13px; opacity: .92; }
+.u-poster img { width: 100%; border-radius: 10px; background: #fff; }
+.u-footer { text-align: center; color: var(--u-muted); font-size: 13px; padding: 8px 16px 32px; overflow-wrap: anywhere; }
+
+@media (max-width: 860px) {
+  .u-shell { grid-template-columns: minmax(0, 1fr); padding-bottom: 96px; }
+  .u-nav {
+    position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 20;
+    flex-direction: row; overflow-x: auto; gap: 4px;
+    background: var(--u-card); border-top: 1px solid var(--u-line);
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  }
+  .u-nav button { flex: 1 0 auto; text-align: center; padding: 9px 10px; font-size: 14px; white-space: nowrap; }
+  .u-auth-wrap { grid-template-columns: minmax(0, 1fr); }
+  .u-account { display: none; }
+  .u-msg { max-width: 94%; }
+  .u-input, .u-select, .u-textarea { font-size: 16px; }
+}

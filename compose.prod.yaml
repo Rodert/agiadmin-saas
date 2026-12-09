@@ -1,0 +1,36 @@
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-agiadmin}
+      MYSQL_USER: ${MYSQL_USER:-agiadmin}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?required}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?required}
+    volumes: [mysql_data:/var/lib/mysql]
+    healthcheck: {test: ["CMD","mysqladmin","ping","-h","localhost"], interval: 5s, timeout: 3s, retries: 20}
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck: {test: ["CMD","redis-cli","ping"], interval: 5s, timeout: 3s, retries: 20}
+  migrate:
+    build: ./backend
+    command: ["migrate"]
+    environment: &db {MYSQL_HOST: mysql, MYSQL_DATABASE: "${MYSQL_DATABASE:-agiadmin}", MYSQL_USER: "${MYSQL_USER:-agiadmin}", MYSQL_PASSWORD: "${MYSQL_PASSWORD:?required}"}
+    depends_on: {mysql: {condition: service_healthy}}
+  api:
+    build: ./backend
+    command: ["serve"]
+    restart: unless-stopped
+    env_file: [.env]
+    environment: {MYSQL_HOST: mysql, REDIS_HOST: redis, HTTP_ADDR: 0.0.0.0:8080}
+    ports: ["127.0.0.1:${API_PORT:-8080}:8080"]
+    depends_on: {migrate: {condition: service_completed_successfully}, redis: {condition: service_healthy}}
+  worker:
+    build: ./backend
+    command: ["worker"]
+    restart: unless-stopped
+    env_file: [.env]
+    environment: {MYSQL_HOST: mysql}
+    depends_on: {migrate: {condition: service_completed_successfully}}
+volumes: {mysql_data: {}}
