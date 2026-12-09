@@ -118,7 +118,7 @@ go test -p 1 -tags integration -count=1 ./...
 - 后端：`ghcr.io/rodert/agiadmin-saas-backend`
 - 前端：`ghcr.io/rodert/agiadmin-saas-frontend`
 
-**测试镜像**：现在是测试阶段，`main` 每次提交或合并自动构建测试镜像，标签为 `test`（滚动最新）和 `test-<日期>-<短SHA>`（可追溯），不占用正式版本号。本地测试用测试版 compose，每次拉取最新测试镜像：`docker compose -f compose.test.yaml up -d`。默认 `compose.yaml` 是正式版，拉 `latest` 正式镜像（或 `IMAGE_TAG=v<版本号>` 指定版本）；想本地构建用 `docker compose up -d --build`。
+**测试镜像**：现在是测试阶段，`main` 每次提交或合并自动构建测试镜像，标签为 `test`（滚动最新）和 `test-<日期>-<短SHA>`（可追溯），不占用正式版本号。本地测试用测试版 compose，每次拉取最新测试镜像：`docker compose -f docker-compose.test.yaml up -d`。默认 `docker-compose.yaml` 是正式版，拉 `latest` 正式镜像（或 `IMAGE_TAG=v<版本号>` 指定版本）；想本地构建用 `docker compose up -d --build`。
 
 **正式镜像**：推送 `v*` 版本 tag 时构建正式镜像，标签为该版本号和 `latest`。起始版本号由项目负责人确定，之后每次正式发布在上一版本号上 patch +1，打 tag 时确定，例如：
 

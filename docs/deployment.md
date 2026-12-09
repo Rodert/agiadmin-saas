@@ -12,8 +12,8 @@
 - `PAYMENT_NOTIFY_URL` 必须是公网 HTTPS 回调地址。
 
 ## 初始账号
-本地 Docker Compose（根目录 `compose.yaml`）直接 `docker compose up -d --build` 即可，`init` 服务幂等创建固定初始账号：平台管理员 `admin` / `admin123456`，演示租户（`demo`）管理员 `admin` / `admin123456`。首次登录强制改密，重复启动不会重置已改密码。
-生产部署（`compose.prod.yaml`）不要使用默认密钥：在 `.env` 覆盖 `MYSQL_PASSWORD`、`MYSQL_ROOT_PASSWORD`、`TOKEN_SECRET` 等，并用环境变量注入初始密码初始化：
+本地 Docker Compose（根目录 `docker-compose.yaml`）直接 `docker compose up -d --build` 即可，`init` 服务幂等创建固定初始账号：平台管理员 `admin` / `admin123456`，演示租户（`demo`）管理员 `admin` / `admin123456`。首次登录强制改密，重复启动不会重置已改密码。
+生产部署（`docker-compose.yaml`）不要使用默认密钥：在 `.env` 覆盖 `MYSQL_PASSWORD`、`MYSQL_ROOT_PASSWORD`、`TOKEN_SECRET` 等，并用环境变量注入初始密码初始化：
 - `PLATFORM_ADMIN_PASSWORD=<强密码> agiadmin create-platform-admin -account admin`
 - `TENANT_ADMIN_PASSWORD=<强密码> agiadmin create-tenant -sn <编码> -name <站名> -admin admin`
 - 普通用户在租户站点自助注册（邮箱或手机号），无需预置。
