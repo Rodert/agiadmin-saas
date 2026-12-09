@@ -34,14 +34,14 @@ Compose 会依次启动 MySQL、Redis、迁移、初始化种子（`init` 服务
 
 | 入口 | 地址 | 初始账号 | 初始密码 |
 | --- | --- | --- | --- |
-| 平台后台 | `http://localhost:5173/platform` | `admin` | `admin123456` |
-| 演示租户后台 | `http://demo.localhost:5173/tenant` | `admin` | `admin123456` |
-| 用户端 | `http://demo.localhost:5173/app` | 自助注册 | — |
-| API 就绪检查 | `http://localhost:8080/health/ready` | | |
+| 平台后台 | `http://localhost:10010/platform` | `admin` | `admin123456` |
+| 演示租户后台 | `http://demo.localhost:10010/tenant` | `admin` | `admin123456` |
+| 用户端 | `http://demo.localhost:10010/app` | 自助注册 | — |
+| API 就绪检查 | `http://localhost:10011/health/ready` | | |
 
 初始密码首次登录必须修改，新密码不能与初始密码相同；改密前除入口信息与改密接口外，其他管理接口返回 403 `must_change_password`。初始化种子幂等：重复 `docker compose up` 不会重置已修改的密码。普通用户自助注册不强制改密。
 
-如果本机的 `localhost:5173` 已被其他服务占用，平台入口也可以使用 `http://127.0.0.1:5173/platform`。演示租户仍使用 `http://demo.localhost:5173/tenant`。也可以在 `http://localhost:5173/tenant` 输入租户 ID。演示规格按实际交付张数计费，默认每张供货 3 积分、零售 5 积分。演示 Worker 会生成 `demo://` 结果用于走通流程，不调用真实模型。
+如果本机的 `localhost:10010` 已被其他服务占用，平台入口也可以使用 `http://127.0.0.1:10010/platform`。演示租户仍使用 `http://demo.localhost:10010/tenant`。也可以在 `http://localhost:10010/tenant` 输入租户 ID。演示规格按实际交付张数计费，默认每张供货 3 积分、零售 5 积分。演示 Worker 会生成 `demo://` 结果用于走通流程，不调用真实模型。
 
 ```sh
 docker compose ps -a                    # 查看服务和一次性迁移/初始化结果
@@ -51,7 +51,7 @@ docker compose down                     # 停止，保留数据库卷
 docker compose down -v                  # 停止并清空数据，下次启动重新初始化
 ```
 
-前端镜像自包含构建产物（Nginx 托管静态文件并代理 `/v1/*` 到 API），改前端代码后重新构建镜像或拉取新镜像。本地开发热更新在 `frontend/` 目录执行 `npm run dev`。默认端口只监听本机，可用 `.env` 里的 `WEB_PORT`、`API_PORT`、`MYSQL_PORT`、`REDIS_PORT` 调整。
+前端镜像自包含构建产物（Nginx 托管静态文件并代理 `/v1/*` 到 API），改前端代码后重新构建镜像或拉取新镜像。本地开发热更新在 `frontend/` 目录执行 `npm run dev`。默认端口只监听本机，宿主机端口统一从 10010 起：前端 10010、API 10011、MySQL 10012、Redis 10013（容器内端口不变），可用 `.env` 里的 `WEB_PORT`、`API_PORT`、`MYSQL_PORT`、`REDIS_PORT` 调整。
 
 ## 网页管理后台
 
@@ -74,8 +74,8 @@ docker compose --profile docs up -d api-docs
 平台管理员在平台 Host 使用 Basic 认证。租户可走本站子域名、已验独立域名或平台域名下的 `/t/{租户ID}`。租户管理员使用本站 Basic 凭据，普通用户使用本站登录返回的 Bearer Token。下面两个请求可核对本机入口。
 
 ```sh
-curl http://localhost:8080/v1/admin/entry
-curl -H 'Host: demo.localhost' http://localhost:8080/v1/site
+curl http://localhost:10011/v1/admin/entry
+curl -H 'Host: demo.localhost' http://localhost:10011/v1/site
 ```
 
 在 `backend` 目录用 Go 1.25 执行以下检查。第一条运行实际注册逻辑，双向核对文档里的作用域、方法和路径。第二条用固定版本的 Go 工具检查规范、引用和示例。修改 JSON 字段或响应状态时，同步更新契约，再运行对应的业务测试。

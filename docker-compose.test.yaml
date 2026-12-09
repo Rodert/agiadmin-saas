@@ -7,14 +7,14 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-agiadmin}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-agiadmin-root}
     ports:
-    - 127.0.0.1:${MYSQL_PORT:-3306}:3306
+    - 127.0.0.1:${MYSQL_PORT:-10012}:3306
     volumes:
     - mysql_data:/var/lib/mysql
     restart: unless-stopped
   redis:
     image: redis:7
     ports:
-    - 127.0.0.1:${REDIS_PORT:-6379}:6379
+    - 127.0.0.1:${REDIS_PORT:-10013}:6379
     restart: unless-stopped
   migrate:
     image: ghcr.io/rodert/agiadmin-saas-backend:test
@@ -55,7 +55,7 @@ services:
       PLATFORM_HOST: ${PLATFORM_HOST:-localhost}
       TOKEN_SECRET: ${TOKEN_SECRET:-agiadmin-dev-token-secret-change-me}
     ports:
-    - 127.0.0.1:${API_PORT:-8080}:8080
+    - 127.0.0.1:${API_PORT:-10011}:8080
     depends_on:
     - init
     - redis
@@ -71,7 +71,7 @@ services:
   frontend:
     image: ghcr.io/rodert/agiadmin-saas-frontend:test
     ports:
-    - 127.0.0.1:${WEB_PORT:-5173}:5173
+    - 127.0.0.1:${WEB_PORT:-10010}:5173
     depends_on:
     - api
     restart: unless-stopped
