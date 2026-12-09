@@ -175,7 +175,7 @@ func isPreSendFailure(err error) bool {
 }
 
 func buildUpstreamChat(in ChatRequest, route Route, secret string) ([]byte, string, map[string]string) {
-	endpoint := strings.TrimSuffix(route.Endpoint, "/")
+	endpoint := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(route.Endpoint), "/"), "/v1")
 	if in.Vendor == "claude" {
 		maxTokens := in.MaxTokens
 		if maxTokens <= 0 {

@@ -144,22 +144,46 @@ async function saveChannel() {
   finally { busy.value = false }
 }
 
-async function testChannel(channel) {
-  busy.value = true
-  error.value = ''
+// ---- one-click test dialog: per-model live test, batches of 3 ----
+const testDialog = ref(false)
+const testChannelRow = ref(null)
+const testRows = ref([])
+const testingAll = ref(false)
+async function openTestDialog(channel) {
+  await selectChannel(channel)
+  testChannelRow.value = channel
+  testRows.value = specs.value.map(spec => ({
+    spec, state: 'idle', latency: null, text: '未测试',
+  }))
+  testDialog.value = true
+}
+async function testOne(row) {
+  if (row.state === 'running') return
+  row.state = 'running'; row.text = '测试中…'; row.latency = null
+  const start = performance.now()
   try {
-    const result = await management(`channels/${channel.id}/test`, 'POST', {})
-    const ok = result?.ok !== false && result?.success !== false
-    const detail = [result?.message,
-      result?.model_count != null ? result.model_count + ' 个模型' : '',
-      result?.latency_ms != null ? result.latency_ms + 'ms' : '',
-      result?.error ? ({ channel_secret_missing: '未配置 API Key', upstream_unreachable: '上游不可达', upstream_error: '上游返回错误' + (result.status ? '（' + result.status + '）' : '') })[result.error] || result.error : '',
-    ].filter(Boolean).join(' · ')
-    testResults.value = { ...testResults.value, [channel.id]: { ok, text: (ok ? '连通正常' : '连通异常') + (detail ? '：' + detail : '') } }
-    if (String(channel.id) === String(selectedId.value)) await loadSpecs()
+    const result = await management(`channels/${testChannelRow.value.id}/test-model`, 'POST', { spec_id: String(row.spec.id) })
+    row.latency = result?.latency_ms ?? Math.round(performance.now() - start)
+    row.state = result?.ok ? 'ok' : 'fail'
+    row.text = result?.ok ? (result.message || '正常')
+      : ({ channel_secret_missing: '未配置 API Key', upstream_unreachable: '上游不可达', upstream_error: '上游返回错误' + (result.status ? '（' + result.status + '）' : '') })[result?.error] || result?.message || result?.error || '测试失败'
   } catch (e) {
-    testResults.value = { ...testResults.value, [channel.id]: { ok: false, text: '测试失败：' + e.message } }
-  } finally { busy.value = false }
+    row.latency = Math.round(performance.now() - start)
+    row.state = 'fail'; row.text = '测试失败：' + e.message
+  }
+}
+async function testAll() {
+  if (testingAll.value) return
+  testingAll.value = true
+  try {
+    for (let i = 0; i < testRows.value.length; i += 3) {
+      await Promise.all(testRows.value.slice(i, i + 3).map(testOne))
+    }
+    const ok = testRows.value.filter(r => r.state === 'ok').length
+    testResults.value = { ...testResults.value, [testChannelRow.value.id]: {
+      ok: ok === testRows.value.length, text: `模型测试 ${ok}/${testRows.value.length} 正常` } }
+    await loadSpecs()
+  } finally { testingAll.value = false }
 }
 
 // ---- fetch upstream models + mapping import ----
@@ -337,7 +361,7 @@ onMounted(() => loadChannels(false))
           <td class="right">
             <ElButton link type="primary" @click="selectChannel(channel)">模型</ElButton>
             <ElButton v-if="canWrite" link :loading="busy" @click="fetchModels(channel)">获取模型</ElButton>
-            <ElButton link :loading="busy" @click="testChannel(channel)">一键测试</ElButton>
+            <ElButton link :loading="busy" @click="openTestDialog(channel)">一键测试</ElButton>
             <ElButton v-if="canWrite" link @click="openChannel(channel)">编辑</ElButton>
           </td>
         </tr>
@@ -403,6 +427,31 @@ onMounted(() => loadChannels(false))
     </form>
   </ElDialog>
 
+  <ElDialog v-model="testDialog" :title="'一键测试 · ' + (testChannelRow?.code || '')" width="min(860px, 96vw)">
+    <div class="import-tools">
+      <ElButton type="primary" :loading="testingAll" :disabled="!testRows.length" @click="testAll">全部测试（每批 3 个）</ElButton>
+      <span class="muted">共 {{ testRows.length }} 个模型，逐个显示状态与耗时，不刷新页面</span>
+    </div>
+    <div class="import-list">
+      <table class="simple-table">
+        <thead><tr><th>模型</th><th>上游模型名</th><th>能力</th><th>状态</th><th>耗时</th><th>结果</th><th class="right">操作</th></tr></thead>
+        <tbody>
+          <tr v-for="row in testRows" :key="row.spec.id">
+            <td>{{ row.spec.public_model || row.spec.model }}</td>
+            <td class="key">{{ row.spec.upstream_model || row.spec.public_model || row.spec.model }}</td>
+            <td>{{ appLabel(row.spec.app_code || row.spec.capability) }}</td>
+            <td><span class="tag" :class="{ 'tag-danger': row.state === 'fail', 'tag-pending': row.state === 'running', 'tag-unbound': row.state === 'idle' }">{{ { idle: '未测试', running: '测试中', ok: '正常', fail: '异常' }[row.state] }}</span></td>
+            <td>{{ row.latency != null ? row.latency + 'ms' : '—' }}</td>
+            <td :class="row.state === 'ok' ? 'success' : row.state === 'fail' ? 'error' : 'muted'">{{ row.text }}</td>
+            <td class="right"><ElButton link type="primary" :loading="row.state === 'running'" :disabled="testingAll" @click="testOne(row)">测试</ElButton></td>
+          </tr>
+          <tr v-if="!testRows.length"><td colspan="7" class="muted">该渠道暂无已导入模型，先点「获取模型」勾选添加。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="actions"><ElButton @click="testDialog = false">关闭</ElButton></div>
+  </ElDialog>
+
   <ElDialog v-model="importDialog" :title="'获取模型 · ' + (selected?.code || '')" width="min(980px, 96vw)"
     :close-on-click-modal="!busy" :show-close="!busy">
     <div class="import-tools">
@@ -455,7 +504,7 @@ onMounted(() => loadChannels(false))
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <div class="actions">
       <ElButton :disabled="busy" @click="importDialog = false">取消</ElButton>
-      <ElButton type="primary" :loading="busy" :disabled="!chosen.length" @click="importModels">确认导入 {{ chosen.length }} 个模型</ElButton>
+      <ElButton type="primary" :loading="busy" :disabled="!chosen.length" @click="importModels">添加 {{ chosen.length }} 个模型</ElButton>
     </div>
   </ElDialog>
 

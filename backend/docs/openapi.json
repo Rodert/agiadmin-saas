@@ -8835,6 +8835,121 @@
         "x-permission": "channels-write"
       }
     },
+    "/v1/admin/channels/{id}/test-model": {
+      "post": {
+        "tags": [
+          "模型渠道"
+        ],
+        "summary": "测试渠道单个模型",
+        "operationId": "postV1AdminChannelsIdTestModel",
+        "description": "权限键 channels-write。请求体 {spec_id}，对该渠道已导入模型发最小真实请求（对话 ping / 生图一张），不扣积分。失败也返回 200，ok=false 并带 error、latency_ms。",
+        "x-route-scopes": [
+          "platform"
+        ],
+        "servers": [
+          {
+            "url": "http://localhost:10011",
+            "description": "开发平台根入口"
+          }
+        ],
+        "security": [
+          {
+            "AdminBasic": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "endpoint": {
+                    "type": "string"
+                  },
+                  "provider_type": {
+                    "type": "string"
+                  },
+                  "secret": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "secret_ref": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "model_count": {
+                      "type": "integer"
+                    },
+                    "latency_ms": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-permission": "channels-write"
+      }
+    },
     "/v1/admin/call-logs": {
       "get": {
         "tags": [

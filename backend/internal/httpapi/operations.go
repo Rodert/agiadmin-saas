@@ -309,6 +309,29 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 			}
 			reply(w, http.StatusOK, result)
 		}))
+		mux.HandleFunc("POST /v1/admin/channels/{id}/test-model", protect("channels-write", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+			id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if err != nil || id <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			var in struct {
+				SpecID int64 `json:"spec_id,string"`
+			}
+			if !s.decode(w, r, &in) {
+				return
+			}
+			if in.SpecID <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			result, err := modelhub.TestModel(r.Context(), s.db, id, in.SpecID)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			reply(w, http.StatusOK, result)
+		}))
 	}
 	mux.HandleFunc("GET /v1/admin/image-prices", protect("image-prices", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 		prices, err := billing.AdminImagePrices(r.Context(), s.db, scopeID)

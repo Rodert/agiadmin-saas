@@ -1,6 +1,7 @@
 package modelhub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -206,6 +207,111 @@ func TestChannel(ctx context.Context, db *gorm.DB, channelID int64, options Fetc
 	result.OK = true
 	result.ModelCount = len(models)
 	return result, nil
+}
+
+// ModelTestResult is one model's live test outcome on one channel.
+type ModelTestResult struct {
+	OK        bool   `json:"ok"`
+	SpecID    int64  `json:"spec_id,string"`
+	Model     string `json:"model"`
+	AppCode   string `json:"app_code"`
+	LatencyMS int64  `json:"latency_ms"`
+	Status    int    `json:"status,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Message   string `json:"message,omitempty"`
+}
+
+// TestModel sends one minimal live request for a single imported model on
+// its own channel (no scheduler failover, no points charged): chat models
+// get a one-word ping, image models generate one test image.
+func TestModel(ctx context.Context, db *gorm.DB, channelID, specID int64) (ModelTestResult, error) {
+	start := time.Now()
+	var spec struct {
+		ID            int64
+		AppCode       string
+		PublicModel   string
+		UpstreamModel string
+	}
+	err := db.WithContext(ctx).Table("channel_spec").
+		Select("id,app_code,public_model,upstream_model").
+		Where("id=? AND channel_id=?", specID, channelID).Take(&spec).Error
+	if err != nil {
+		return ModelTestResult{}, err
+	}
+	result := ModelTestResult{SpecID: spec.ID, Model: spec.PublicModel, AppCode: spec.AppCode}
+	finish := func(ok bool, status int, errCode, message string) ModelTestResult {
+		result.OK, result.Status, result.Error, result.Message = ok, status, errCode, message
+		result.LatencyMS = time.Since(start).Milliseconds()
+		if ok {
+			_ = ReportRouteSuccess(ctx, db, spec.ID)
+		} else {
+			_ = ReportRouteFailure(ctx, db, spec.ID)
+		}
+		return result
+	}
+	channel, err := loadChannelSecret(ctx, db, channelID)
+	if err != nil {
+		return result, err
+	}
+	secret := ResolveSecret(channel.SecretRef)
+	if secret == "demo" {
+		return finish(true, 200, "", "演示渠道"), nil
+	}
+	if secret == "" {
+		return finish(false, 0, "channel_secret_missing", "未配置 API Key"), nil
+	}
+	if spec.AppCode == "image" {
+		status, err := callUpstreamImageTest(ctx, channel, spec.UpstreamModel, secret)
+		if err != nil {
+			return finish(false, status, testErrCode(err), err.Error()), nil
+		}
+		return finish(true, status, "", "生图正常"), nil
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	_, _, status, _, err := callUpstreamChat(reqCtx,
+		ChatRequest{Vendor: channel.ProviderType, MaxTokens: 16,
+			Messages: []ChatMessage{{Role: "user", Content: "ping"}}},
+		Route{Endpoint: channel.Endpoint, UpstreamModel: spec.UpstreamModel}, secret)
+	if err != nil {
+		return finish(false, status, testErrCode(err), err.Error()), nil
+	}
+	return finish(true, status, "", "对话正常"), nil
+}
+
+func testErrCode(err error) string {
+	var upstreamErr *UpstreamError
+	if errors.As(err, &upstreamErr) {
+		return "upstream_error"
+	}
+	if errors.Is(err, ErrSecretMissing) {
+		return "channel_secret_missing"
+	}
+	return "upstream_unreachable"
+}
+
+func callUpstreamImageTest(ctx context.Context, channel channelSecret, model, secret string) (int, error) {
+	endpoint := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(channel.Endpoint), "/"), "/v1")
+	body, _ := json.Marshal(map[string]any{"model": model, "prompt": "a simple test image", "n": 1, "size": "1024x1024"})
+	reqCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint+"/v1/images/generations", bytes.NewReader(body))
+	if err != nil {
+		return 0, ErrInput
+	}
+	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set("User-Agent", "agiadmin-saas/1.0")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 120 * time.Second}).Do(req)
+	if err != nil {
+		return 0, ErrUpstreamUnreach
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return resp.StatusCode, &UpstreamError{Status: resp.StatusCode}
+	}
+	return resp.StatusCode, nil
 }
 
 // ImportModels batch-creates model routes under one channel. The same public

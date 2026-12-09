@@ -10,7 +10,7 @@ const definitions = {
   roles: {
     resource: 'system/roles', title: '角色管理', columns: [
       { prop: 'code', label: '编码', width: 130 }, { prop: 'name', label: '名称', width: 150 },
-      { prop: 'description', label: '说明' }, { prop: 'menuLabel', label: '菜单权限' }, { prop: 'statusLabel', label: '状态', width: 80 },
+      { prop: 'description', label: '说明' }, { prop: 'menuLabel', label: '菜单权限', width: 120 }, { prop: 'statusLabel', label: '状态', width: 80 },
     ], fields: [
       ['code', '编码'], ['name', '名称'], ['description', '说明'], ['menu_keys', '菜单与操作', 'permissions'], ['status', '状态', 'select', ['active', 'disabled']],
     ],
@@ -82,7 +82,7 @@ function emptyDraft() {
 
 function formatRow(row) {
   const result = { ...row }
-  if (Array.isArray(result.menu_keys)) result.menuLabel = result.menu_keys.map(key => menuOptions.value.find(menu => menu.menu_key === key)?.name || key).join('、')
+  if (Array.isArray(result.menu_keys)) result.menuLabel = result.menu_keys.length + ' 项'
   result.statusLabel = result.status === 'active' ? '启用' : result.status === 'published' ? '已发布' : result.status === 'draft' ? '草稿' : result.status === 'running' ? '运行中' : result.status === 'paused' ? '已暂停' : '已停用'
   result.successLabel = result.success ? '成功' : '失败'
   result.typeLabel = { directory: '目录', menu: '页面', button: '按钮' }[result.menu_type] || result.menu_type || ''
@@ -167,6 +167,32 @@ async function revoke(row) {
   } catch (e) { error.value = e.message }
 }
 
+const permDialog = ref(false)
+const permRow = ref(null)
+const permKeys = ref([])
+const permSaving = ref(false)
+function openPerm(row) {
+  permRow.value = row
+  permKeys.value = [...(row.menu_keys || [])]
+  permDialog.value = true
+}
+async function savePerm() {
+  permSaving.value = true
+  error.value = ''
+  try {
+    const row = permRow.value
+    await management('system/roles/' + row.id, 'PUT', {
+      code: row.code, name: row.name, description: row.description || '',
+      menu_keys: permKeys.value, status: row.status,
+    })
+    permDialog.value = false
+    notice.value = '菜单权限已保存。'
+    await refreshAccess()
+    await load()
+  } catch (e) { error.value = e.message }
+  finally { permSaving.value = false }
+}
+
 onMounted(load)
 </script>
 
@@ -195,6 +221,7 @@ onMounted(load)
     <p v-else-if="busy" role="status">正在加载…</p>
     <CrudTable v-else :rows="rows" :columns="displayColumns" row-key="id" :empty-text="'暂无' + definition.title">
       <template #actions="{row}">
+        <ElButton v-if="props.module === 'roles'" link type="primary" @click="openPerm(row)">查看权限</ElButton>
         <ElButton v-if="canEdit && props.module !== 'online-users'" link type="primary" @click="openEdit(row)">编辑</ElButton>
         <ElButton v-if="props.module === 'online-users' && can('online-users-revoke')" link type="danger" @click="revoke(row)">强制下线</ElButton>
       </template>
@@ -220,5 +247,17 @@ onMounted(load)
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <div class="actions"><ElButton :disabled="saving" @click="dialog = false">取消</ElButton><ElButton type="primary" native-type="submit" :loading="saving">保存</ElButton></div>
     </form>
+  </ElDialog>
+
+  <ElDialog destroy-on-close v-model="permDialog" :title="'菜单权限 · ' + (permRow?.name || '')" width="min(560px, 92vw)">
+    <p class="muted">已选 {{ permKeys.length }} 项{{ canEdit ? '，勾选后保存生效' : '' }}</p>
+    <ElTree aria-label="菜单权限" :data="menuTree" node-key="menu_key" :props="{ label: 'name' }"
+      show-checkbox check-strictly default-expand-all :default-checked-keys="permKeys"
+      @check="(_, state) => permKeys = state.checkedKeys" />
+    <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <div class="actions">
+      <ElButton :disabled="permSaving" @click="permDialog = false">关闭</ElButton>
+      <ElButton v-if="canEdit" type="primary" :loading="permSaving" @click="savePerm">保存权限</ElButton>
+    </div>
   </ElDialog>
 </template>
