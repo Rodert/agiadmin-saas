@@ -1,4 +1,6 @@
-# 浏览器与裸机验收记录（2026-12-08）
+# 浏览器与裸机验收记录（2026-12-08，历史记录）
+
+本文是 2026-12-08 当轮验收的历史记录，结论以当时代码为准；后续现状以 [business-logic.md](business-logic.md) 为准。其中「模型列表泄漏供货价已修复」不成立：当前 `GET /v1/models` 仍返回 `default_supply`。对话「流式」为完整结果一次性 SSE 返回，非真流式。
 
 ## 裸机全栈复测（本轮）
 
@@ -10,7 +12,7 @@ MySQL 8.0.46 / Redis 7.4.12（官方镜像提取二进制）+ Go API + Worker + 
 - `go vet ./...`、`go test ./...`、独立空库 `go test -tags integration ./...`、前端 `npm run build` 均通过。
 - Playwright Chromium 逐页：平台后台 15 页、租户后台 16 页、PC/H5 用户端登录后 7 个标签（AI 对话/AI 生图/充值兑换/积分记录/API Key/邀请佣金/会员）、移动端 390×844 无横向溢出；无控制台错误、无页面异常、无 5xx。截图在验收环境 `~/workspace/agiadmin-browser-shots/bare-*.png`（不入 Git）。
 
-本轮发现并修复：Worker 重试/死信/unknown 路径 SQL 含字面 `<redacted>` 导致语法错误；demo 对话不落会话；模型列表泄漏供货价；API Key scope/配额未生效且生图不支持 API Key；域名与 `payment_key` 可被其他租户抢占；生图幂等回执/详情零售价未按张数汇总；平台提现列表为空；厂商协议可混用；积分加法浮点精度；前端缺 favicon 导致 404 控制台错误；集成测试与新设计（无系统退款、租户自收、按张计费、邮箱/手机号注册）不一致。
+本轮发现并修复：Worker 重试/死信/unknown 路径 SQL 含字面 `<redacted>` 导致语法错误；demo 对话不落会话；模型列表泄漏供货价（当时记录为已修复，现核实 `GET /v1/models` 仍含 `default_supply`，未修复）；API Key scope/配额未生效且生图不支持 API Key；域名与 `payment_key` 可被其他租户抢占；生图幂等回执/详情零售价未按张数汇总；平台提现列表为空；厂商协议可混用；积分加法浮点精度；前端缺 favicon 导致 404 控制台错误；集成测试与新设计（无系统退款、租户自收、按张计费、邮箱/手机号注册）不一致。
 
 说明：容器化启动仍需在可运行 Docker 的机器上复验；真实支付商户、真实 OSS、域名 DNS/HTTPS、真实模型密钥未联调。
 

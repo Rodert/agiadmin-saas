@@ -139,16 +139,18 @@ func (r Runner) ProcessOnce(ctx context.Context) (bool, error) {
 			// channel for the retry. Points stay frozen, never re-charged.
 			r.failover(ctx, job, request)
 			return true, task.RetryOrDead(ctx, r.DB, job.ID, job.LeaseToken, err.Error())
-		case modelgate.AcceptanceUnknown:
-			// May have been accepted: never resubmit to another channel.
-			return true, task.MarkUnknown(ctx, r.DB, job.ID, job.LeaseToken, err.Error())
 		default:
-			return true, r.fail(ctx, job, "Provider 调用失败")
+			// AcceptanceUnknown or AcceptanceAccepted: the upstream may
+			// have taken (and billed) the job. Park as unknown and keep
+			// points frozen for reconciliation; never release or resubmit.
+			return true, task.MarkUnknown(ctx, r.DB, job.ID, job.LeaseToken, err.Error())
 		}
 	}
 	_ = modelhub.ReportRouteSuccess(ctx, r.DB, request.SpecID)
 	if len(result.Outputs) == 0 || len(result.Outputs) > request.Count {
-		return true, r.fail(ctx, job, "Provider 返回结果数量无效")
+		// The upstream accepted and answered; an unusable result count is
+		// unknown, not a definite failure: keep points frozen.
+		return true, task.MarkUnknown(ctx, r.DB, job.ID, job.LeaseToken, "Provider 返回结果数量无效")
 	}
 
 	outputs := make([]task.Output, 0, len(result.Outputs))

@@ -4,6 +4,7 @@ package payment
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -74,10 +75,40 @@ type PaidReceipt struct {
 	AmountScale   uint8
 }
 
+// Credentials is the JSON stored in a PAYMENT_CREDENTIAL_* environment
+// variable. Snake-case keys are canonical; legacy PascalCase keys are
+// still accepted on decode.
 type Credentials struct {
-	Secret            string
-	PrivateKey        string
-	ProviderPublicKey string
+	Secret            string `json:"secret"`
+	PrivateKey        string `json:"private_key"`
+	ProviderPublicKey string `json:"provider_public_key"`
+}
+
+func (c *Credentials) UnmarshalJSON(data []byte) error {
+	type plain Credentials
+	var v plain
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	var legacy struct {
+		Secret            string `json:"Secret"`
+		PrivateKey        string `json:"PrivateKey"`
+		ProviderPublicKey string `json:"ProviderPublicKey"`
+	}
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		return err
+	}
+	*c = Credentials(v)
+	if c.Secret == "" {
+		c.Secret = legacy.Secret
+	}
+	if c.PrivateKey == "" {
+		c.PrivateKey = legacy.PrivateKey
+	}
+	if c.ProviderPublicKey == "" {
+		c.ProviderPublicKey = legacy.ProviderPublicKey
+	}
+	return nil
 }
 
 type Options struct {
@@ -274,10 +305,36 @@ func (s *Service) gateway(ctx context.Context, order intent) (Gateway, Credentia
 	return gateway, credentials, nil
 }
 
+// httpsURL requires https, except plain http to a loopback host for local
+// development and tests. Credentials must never travel to a remote http URL.
 func httpsURL(raw string) (*url.URL, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return nil, ErrInvalid
 	}
-	return u, nil
+	if u.Scheme == "https" {
+		return u, nil
+	}
+	if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
+		return u, nil
+	}
+	return nil, ErrInvalid
+}
+
+func isLoopbackHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
+}
+
+// ValidateGatewayURL checks a merchant gateway_url at save time: empty is
+// allowed (gateway default), otherwise https (loopback http excepted).
+func ValidateGatewayURL(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	_, err := httpsURL(raw)
+	return err
 }

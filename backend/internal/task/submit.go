@@ -16,6 +16,7 @@ import (
 
 	"agiadmin/backend/internal/app"
 	"agiadmin/backend/internal/modelhub"
+	"agiadmin/backend/internal/moderation"
 	driver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -32,6 +33,7 @@ var (
 type SubmitImageInput struct {
 	TenantID       int64
 	UserID         int64
+	APIKeyID       int64 // 0 for session auth; quota charged atomically here
 	IdempotencyKey string
 	Prompt         string
 	Params         json.RawMessage
@@ -66,6 +68,16 @@ func (existingSubmissionError) Error() string { return ErrDuplicateReceipt.Error
 func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submission, error) {
 	if err := validateInput(&in); err != nil {
 		return Submission{}, err
+	}
+	// Content moderation before the reserve transaction: a hit
+	// rejects outright — no task, no freeze, no charge. The HTTP
+	// layer maps *moderation.BlockedError to content_blocked.
+	review, err := moderation.New(db).Check(ctx, in.TenantID, in.UserID, moderation.SceneImage, in.Prompt)
+	if err != nil {
+		return Submission{}, err
+	}
+	if review.Blocked {
+		return Submission{}, &moderation.BlockedError{Result: review}
 	}
 	params, err := normalizeJSON(in.Params)
 	if err != nil {
@@ -179,6 +191,19 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 		if comparePoints(tenantRow.AvailablePoints, supplyTotal) < 0 || comparePoints(userRow.AvailablePoints, retailTotal) < 0 {
 			return ErrInsufficient
 		}
+		if in.APIKeyID > 0 {
+			// Atomic API-key quota deduction inside the reserve
+			// transaction: concurrent submissions cannot overspend it,
+			// and a later failure rolls the charge back with the task.
+			result := tx.Exec(`UPDATE api_key SET used_points=used_points+? WHERE id=? AND tenant_id=? AND user_id=? AND status='active' AND (quota_points IS NULL OR used_points+?<=quota_points)`,
+				retailTotal, in.APIKeyID, in.TenantID, in.UserID, retailTotal)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return ErrInsufficient
+			}
+		}
 
 		upstreamRequestNo := newID("req")
 		taskNo := newID("task")
@@ -217,9 +242,9 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 		}
 		attemptsJSON, _ := json.Marshal([]modelhub.RouteAttempt{{SpecID: q.SpecID, ChannelID: q.ChannelID, UpstreamModel: q.UpstreamModel, Result: "pending"}})
 		if err := tx.Exec(`INSERT INTO consumption_log
- (consume_no,tenant_id,user_id,task_id,call_key,channel_id,spec_id,app_code,public_model,upstream_model,
+ (consume_no,tenant_id,user_id,task_id,call_key,channel_id,spec_id,api_key_id,app_code,public_model,upstream_model,
   billing_mode,request_id,route_attempts,quantity,upstream_request_no,price_snapshot,tenant_reserved,user_reserved)
- VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, consumeNo, in.TenantID, in.UserID, taskID, "image", q.ChannelID, q.SpecID,
+ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, consumeNo, in.TenantID, in.UserID, taskID, "image", q.ChannelID, q.SpecID, nullableAPIKey(in.APIKeyID),
 			"image", q.PublicModel, q.UpstreamModel, q.BillingMode, consumeNo, attemptsJSON, in.RequestedCount, upstreamRequestNo, priceSnapshot, supplyTotal, retailTotal).Error; err != nil {
 			return err
 		}
@@ -383,4 +408,11 @@ func multiplyPoints(value string, count int) string {
 
 func formatPoints(value float64) string {
 	return new(big.Rat).SetFloat64(value).FloatString(0)
+}
+
+func nullableAPIKey(id int64) any {
+	if id <= 0 {
+		return nil
+	}
+	return id
 }

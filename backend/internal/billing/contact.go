@@ -12,6 +12,7 @@ import (
 
 var ErrInput = errors.New("invalid operation parameters")
 var ErrConflict = errors.New("operation conflicts with a previous record")
+var ErrRateLimited = errors.New("rate limit exceeded")
 
 type Contact struct {
 	QRImage string `json:"qr_image"`

@@ -25,30 +25,9 @@ const definitions = {
       ['parent_id', '上级菜单', 'parent'], ['menu_type', '类型', 'select', ['directory', 'menu', 'button']], ['sort', '排序', 'number'], ['visible', '显示', 'select', ['true', 'false']], ['status', '状态', 'select', ['active', 'disabled']],
     ],
   },
-  departments: {
-    resource: 'system/departments', title: '部门管理', columns: [
-      { prop: 'name', label: '部门名称', width: 180 }, { prop: 'leader', label: '负责人', width: 120 }, { prop: 'phone', label: '联系电话' }, { prop: 'email', label: '邮箱' }, { prop: 'statusLabel', label: '状态', width: 80 },
-    ], fields: [['name', '部门名称'], ['leader', '负责人'], ['phone', '联系电话'], ['email', '邮箱'], ['sort', '排序', 'number'], ['status', '状态', 'select', ['active', 'disabled']]],
-  },
-  posts: {
-    resource: 'system/posts', title: '岗位管理', columns: [{ prop: 'code', label: '编码', width: 140 }, { prop: 'name', label: '岗位名称' }, { prop: 'sort', label: '排序', width: 80 }, { prop: 'statusLabel', label: '状态', width: 80 }],
-    fields: [['code', '编码'], ['name', '岗位名称'], ['sort', '排序', 'number'], ['status', '状态', 'select', ['active', 'disabled']]],
-  },
-  dicts: {
-    resource: 'system/dicts', title: '字典管理', columns: [{ prop: 'type_code', label: '类型编码', width: 160 }, { prop: 'name', label: '名称' }, { prop: 'remark', label: '说明' }, { prop: 'statusLabel', label: '状态', width: 80 }],
-    fields: [['type_code', '类型编码'], ['name', '名称'], ['remark', '说明'], ['status', '状态', 'select', ['active', 'disabled']]],
-  },
   configs: {
     resource: 'system/configs', title: '参数设置', columns: [{ prop: 'config_key', label: '参数键', width: 180 }, { prop: 'config_value', label: '参数值' }, { prop: 'value_type', label: '类型', width: 100 }, { prop: 'remark', label: '说明' }, { prop: 'statusLabel', label: '状态', width: 80 }],
     fields: [['config_key', '参数键'], ['config_value', '参数值', 'textarea'], ['value_type', '类型', 'select', ['string', 'number', 'boolean', 'json']], ['remark', '说明'], ['status', '状态', 'select', ['active', 'disabled']]],
-  },
-  notices: {
-    resource: 'system/notices', title: '通知公告', columns: [{ prop: 'title', label: '标题', width: 220 }, { prop: 'notice_type', label: '类型', width: 100 }, { prop: 'statusLabel', label: '状态', width: 90 }, { prop: 'publish_at', label: '发布时间' }],
-    fields: [['title', '标题'], ['content', '内容', 'textarea'], ['notice_type', '类型', 'select', ['notice', 'alert']], ['status', '状态', 'select', ['draft', 'published', 'disabled']]],
-  },
-  jobs: {
-    resource: 'system/jobs', title: '定时任务', columns: [{ prop: 'job_key', label: '任务编码', width: 160 }, { prop: 'name', label: '名称' }, { prop: 'cron_expr', label: 'Cron' }, { prop: 'handler', label: '处理器' }, { prop: 'statusLabel', label: '状态', width: 90 }],
-    fields: [['job_key', '任务编码'], ['name', '名称'], ['cron_expr', 'Cron 表达式'], ['handler', '处理器'], ['config_json', '配置 JSON', 'textarea'], ['status', '状态', 'select', ['running', 'paused', 'disabled']]],
   },
   'operation-logs': {
     resource: 'system/operation-logs', title: '操作日志', readonly: true, columns: [{ prop: 'account', label: '账号', width: 120 }, { prop: 'module', label: '模块', width: 140 }, { prop: 'method', label: '方法', width: 80 }, { prop: 'path', label: '路径' }, { prop: 'status_code', label: '状态', width: 70 }, { prop: 'duration_ms', label: '耗时(ms)', width: 90 }, { prop: 'created_at', label: '时间', width: 180 }],
@@ -59,7 +38,6 @@ const definitions = {
   'online-users': {
     resource: 'system/online-users', title: '在线用户', readonly: true, columns: [{ prop: 'account', label: '用户账号', width: 150 }, { prop: 'tenant_id', label: '租户 ID', width: 90 }, { prop: 'user_id', label: '用户 ID', width: 90 }, { prop: 'created_at', label: '登录时间', width: 180 }, { prop: 'expires_at', label: '过期时间', width: 180 }],
   },
-  codegen: { resource: 'system/codegen', title: '代码生成', readonly: true, columns: [{ prop: 'name', label: '表名', width: 260 }, { prop: 'comment', label: '说明' }, { prop: 'created_at', label: '创建时间', width: 180 }] },
 }
 
 const definition = computed(() => definitions[props.module] || definitions.roles)
@@ -99,7 +77,6 @@ function emptyDraft() {
   }
   if (props.module === 'roles') result.menu_keys = []
   if (props.module === 'menus') result.parent_id = null
-  if (props.module === 'jobs') result.config_json = '{}'
   return result
 }
 
@@ -222,7 +199,7 @@ onMounted(load)
         <ElButton v-if="props.module === 'online-users' && can('online-users-revoke')" link type="danger" @click="revoke(row)">强制下线</ElButton>
       </template>
     </CrudTable>
-    <div v-if="!['codegen'].includes(module)" class="pagination"><span>共 {{ total }} 条 · 第 {{ page }} 页</span><ElButton :disabled="busy || page <= 1" @click="page--; load()">上一页</ElButton><ElButton :disabled="busy || page * 20 >= total" @click="page++; load()">下一页</ElButton></div>
+    <div class="pagination"><span>共 {{ total }} 条 · 第 {{ page }} 页</span><ElButton :disabled="busy || page <= 1" @click="page--; load()">上一页</ElButton><ElButton :disabled="busy || page * 20 >= total" @click="page++; load()">下一页</ElButton></div>
   </section>
 
   <ElDialog destroy-on-close v-if="canEdit" v-model="dialog" :title="current ? '编辑' + definition.title : '新增' + definition.title" width="min(560px, 92vw)" :close-on-click-modal="!saving" :show-close="!saving">

@@ -47,6 +47,20 @@ func (s *Service) HandleNotify(ctx context.Context, form url.Values) error {
 // the platform host, where the intent itself identifies the tenant.
 func (s *Service) HandleNotifyForTenant(ctx context.Context, tenantID int64, form url.Values) error {
 	payNo := form.Get("out_trade_no")
+	if payNo == "" && form.Get("body") != "" {
+		// WeChat APIv3 notifications carry no plaintext order number: the
+		// out_trade_no is inside the encrypted resource. Resolve it by
+		// trying each active WeChat merchant credential to decrypt (the
+		// AES-GCM tag makes a wrong key fail), then run the normal
+		// signature verification against that order below. The peeked
+		// value alone never fulfills anything.
+		resolved, err := s.peekWeChatOutTradeNo(ctx, tenantID, []byte(form.Get("body")))
+		if err != nil {
+			return err
+		}
+		payNo = resolved
+		form.Set("out_trade_no", payNo)
+	}
 	if !identifier.MatchString(payNo) || len(form["out_trade_no"]) != 1 {
 		return ErrUnverified
 	}
@@ -170,4 +184,29 @@ func (s *Service) deliver(ctx context.Context, item PaidReceipt) error {
 	}
 	return s.db.WithContext(ctx).Table("payment_receipt").Where("id = ? AND delivered_at IS NULL", item.ID).
 		Update("delivered_at", time.Now().UTC()).Error
+}
+
+// peekWeChatOutTradeNo finds which order an encrypted WeChat notification
+// claims to be about, by decrypting with each candidate merchant APIv3 key.
+func (s *Service) peekWeChatOutTradeNo(ctx context.Context, tenantID int64, body []byte) (string, error) {
+	query := s.db.WithContext(ctx).Table("payment_merchant").
+		Select("DISTINCT credential_ref").
+		Where("channel = 'wechat' AND status = 'active' AND credential_ref <> ''")
+	if tenantID > 0 {
+		query = query.Where("owner_type = 'tenant' AND owner_id = ?", tenantID)
+	}
+	var refs []string
+	if err := query.Scan(&refs).Error; err != nil {
+		return "", err
+	}
+	for _, ref := range refs {
+		credentials, err := s.options.ResolveCredentials(ctx, ref)
+		if err != nil {
+			continue
+		}
+		if payNo, err := PeekWeChatNotificationOutTradeNo(credentials.Secret, body); err == nil {
+			return payNo, nil
+		}
+	}
+	return "", ErrUnverified
 }

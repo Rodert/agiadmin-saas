@@ -5,13 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"slices"
 	"strings"
 
+	"agiadmin/backend/internal/app"
 	"agiadmin/backend/internal/billing"
 	"agiadmin/backend/internal/modelhub"
+	"agiadmin/backend/internal/moderation"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+)
+
+const (
+	defaultChatMaxTokens = 1024
+	maxChatMaxTokens     = 32768
 )
 
 type chatMessage struct {
@@ -44,27 +53,58 @@ func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, billing.ErrInput)
 		return
 	}
+	if in.MaxTokens < 0 || in.MaxTokens > maxChatMaxTokens {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	if in.MaxTokens == 0 {
+		in.MaxTokens = defaultChatMaxTokens
+	}
+	// Content moderation before entitlement, pricing and any points
+	// freeze: a hit rejects outright, nothing is generated or charged.
+	review, err := moderation.New(s.db).Check(r.Context(), user.TenantID, user.ID, moderation.SceneChat, chatReviewText(in))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if review.Blocked {
+		replyContentBlocked(w, review)
+		return
+	}
+	// App entitlement: chat must be granted+enabled for the tenant and
+	// included in the user's active membership plan.
+	allowedApps, err := app.ForUser(r.Context(), s.db, user.TenantID, user.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !slices.Contains(allowedApps, "chat") {
+		reply(w, 403, map[string]string{"error": "chat_access_required"})
+		return
+	}
 	vendor := vendorForPath(r.URL.Path, in.Model)
 	if !protocolAllows(r.URL.Path, vendor) {
 		reply(w, 404, map[string]string{"error": "model_not_found_for_protocol"})
 		return
 	}
-	pricing, _, err := modelhub.PricingFor(r.Context(), s.db, in.Model, vendor)
+	pricing, route, err := modelhub.PricingFor(r.Context(), s.db, in.Model, vendor)
 	if err != nil {
 		reply(w, 404, map[string]string{"error": "model_not_found_for_protocol"})
 		return
 	}
-	// Supply coverage + user balance precheck; failure deducts nothing.
-	var tenantPts, userPts string
-	s.db.WithContext(r.Context()).Raw(`SELECT available_points FROM tenant WHERE id=?`, user.TenantID).Scan(&tenantPts)
-	s.db.WithContext(r.Context()).Raw(`SELECT available_points FROM user WHERE tenant_id=? AND id=?`, user.TenantID, user.ID).Scan(&userPts)
 	chars := 0
 	for _, message := range in.Messages {
 		chars += len(fmt.Sprint(message.Content))
 	}
 	estimate, supplyEstimate := modelhub.EstimateChatPoints(pricing, chars, in.MaxTokens)
-	if parseDecimal(tenantPts) < supplyEstimate || parseDecimal(userPts) < estimate {
-		reply(w, 409, map[string]string{"error": "insufficient_points"})
+	reservation, err := s.reserveChat(r, user.TenantID, user.ID, key, in.Model, route, pricing,
+		math.Ceil(estimate), math.Ceil(supplyEstimate))
+	if err != nil {
+		if errors.Is(err, billing.ErrInsufficientBalance) {
+			reply(w, 409, map[string]string{"error": "insufficient_points"})
+			return
+		}
+		s.fail(w, r, err)
 		return
 	}
 	messages := make([]modelhub.ChatMessage, 0, len(in.Messages))
@@ -76,7 +116,10 @@ func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		System: in.System, MaxTokens: in.MaxTokens, Temperature: in.Temperature,
 	})
 	if err != nil {
-		s.recordFailedChat(r, user.TenantID, user.ID, key.ID, in.Model, result)
+		// Failure releases the whole reservation on both ledgers.
+		if releaseErr := s.settleChat(r, reservation, key, in.Model, result, 0, 0, false); releaseErr != nil {
+			s.log.Error("chat_release_failed", "error", releaseErr)
+		}
 		switch {
 		case errors.Is(err, modelhub.ErrModelNotFound):
 			reply(w, 404, map[string]string{"error": "model_not_found_for_protocol"})
@@ -93,11 +136,14 @@ func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	retail, supply := modelhub.PriceChat(result.Pricing, result.Usage)
-	if err := s.chargeChat(r, user.TenantID, user.ID, key.ID, in.Model, result, retail, supply); err != nil {
+	// Settlement is capped at the reservation (billing.FinalizeTx requires
+	// actual <= reserved); the unused part returns to available.
+	retail = math.Min(retail, reservation.Retail)
+	supply = math.Min(supply, reservation.Supply)
+	if err := s.settleChat(r, reservation, key, in.Model, result, retail, supply, true); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.consumeAPIKeyQuota(r, key, retail)
 	convID := s.recordConversation(r, user.TenantID, user.ID, in, result.Text, result.UsageRaw)
 	if in.Stream {
 		writeChatStream(w, in.Model, result.Text)
@@ -106,6 +152,33 @@ func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, map[string]any{"id": randNo("chat"), "object": "chat.completion", "model": in.Model, "conversation_id": convID,
 		"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": result.Text}, "finish_reason": "stop"}},
 		"usage":   result.UsageRaw, "points_charged": retail})
+}
+
+// chatReviewText flattens the system prompt and every message's text
+// (plain string or structured content parts) for moderation.
+func chatReviewText(in chatInput) string {
+	var b strings.Builder
+	b.WriteString(in.System)
+	var walk func(value any)
+	walk = func(value any) {
+		switch v := value.(type) {
+		case string:
+			b.WriteByte('\n')
+			b.WriteString(v)
+		case []any:
+			for _, item := range v {
+				walk(item)
+			}
+		case map[string]any:
+			for _, item := range v {
+				walk(item)
+			}
+		}
+	}
+	for _, message := range in.Messages {
+		walk(message.Content)
+	}
+	return b.String()
 }
 
 // protocolAllows keeps each vendor on its own protocol entry point:
@@ -174,89 +247,137 @@ func vendorForPath(path, model string) string {
 	}
 }
 
-// chargeChat settles one successful chat call and writes its call detail
-// row (actual channel, billing mode, usage, duration, request id).
-func (s *server) chargeChat(r *http.Request, tenantID, userID, apiKeyID int64, model string, result modelhub.ChatResult, retail, supply float64) error {
-	return s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+// chatReservation is one pre-call freeze on both ledgers.
+type chatReservation struct {
+	ConsumptionID int64
+	TaskID        int64
+	ConsumeNo     string
+	Retail        float64 // user points frozen
+	Supply        float64 // tenant supply points frozen
+}
+
+// reserveChat freezes the estimated retail (user) and supply (tenant)
+// points before the upstream call, in the same transaction as the task +
+// consumption rows and the API-key quota deduction. Insufficient balance
+// or quota on either side rejects the call before anything is frozen.
+func (s *server) reserveChat(r *http.Request, tenantID, userID int64, key apiKeyAuth, model string, route modelhub.Route, pricing modelhub.ChatPrice, retail, supply float64) (chatReservation, error) {
+	reservation := chatReservation{ConsumeNo: randNo("chat"), Retail: retail, Supply: supply}
+	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
 		var t, u struct{ Available, Frozen string }
-		if err := tx.Table("tenant").Clauses(clause.Locking{Strength: "UPDATE"}).Select("available_points AS available,frozen_points AS frozen").Where("id=? AND status='active'", tenantID).Take(&t).Error; err != nil {
+		if err := tx.Table("tenant").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("available_points AS available,frozen_points AS frozen").
+			Where("id=? AND status='active' AND (contract_expires_at IS NULL OR contract_expires_at>UTC_TIMESTAMP(6))", tenantID).
+			Take(&t).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return billing.ErrInsufficientBalance
+			}
 			return err
 		}
-		if err := tx.Table("user").Clauses(clause.Locking{Strength: "UPDATE"}).Select("available_points AS available,frozen_points AS frozen").Where("tenant_id=? AND id=? AND status='active'", tenantID, userID).Take(&u).Error; err != nil {
+		if err := tx.Table("user").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("available_points AS available,frozen_points AS frozen").
+			Where("tenant_id=? AND id=? AND status='active'", tenantID, userID).Take(&u).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return billing.ErrInsufficientBalance
+			}
 			return err
 		}
 		if parseDecimal(t.Available) < supply || parseDecimal(u.Available) < retail {
 			return billing.ErrInsufficientBalance
 		}
-		consumeNo := randNo("chat")
-		taskID, consumptionID, err := insertChatCall(tx, r, tenantID, userID, apiKeyID, model, result, consumeNo, supply, retail, "success", "settled")
-		if err != nil {
+		if key.ID > 0 && retail > 0 {
+			// Atomic quota deduction: only succeeds while quota covers it.
+			result := tx.Exec(`UPDATE api_key SET used_points=used_points+? WHERE id=? AND status='active' AND (quota_points IS NULL OR used_points+?<=quota_points)`, retail, key.ID, retail)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return billing.ErrInsufficientBalance
+			}
+		}
+		if err := tx.Exec(`INSERT INTO ai_task (task_no,tenant_id,user_id,app_code,operation,status,progress,estimated_points) VALUES (?,?,?,'chat','chat','running',10,?)`,
+			randNo("task"), tenantID, userID, retail).Error; err != nil {
 			return err
 		}
-		_ = taskID
-		debit := func(accountType string, accountID int64, avail, frozen string, amount float64) error {
-			after := fmt.Sprintf("%.0f", parseDecimal(avail)-amount)
-			return tx.Exec(`INSERT INTO point_log (tenant_id,account_type,account_id,source_type,source_no,entry_type,consumption_id,available_before,available_delta,available_after,frozen_before,frozen_delta,frozen_after,actor_type,reason) VALUES (?,?,?,?,?,'settle',?,?,?,?,?,0,?,'system','对话消费')`,
-				tenantID, accountType, accountID, "consumption", consumeNo, consumptionID, avail, -amount, after, frozen, frozen).Error
+		tx.Raw(`SELECT LAST_INSERT_ID()`).Scan(&reservation.TaskID)
+		snap, _ := json.Marshal(map[string]any{"model": model, "upstream_model": route.UpstreamModel,
+			"billing_mode": pricing.BillingMode, "retail": retail, "supply": supply})
+		var apiKey any
+		if key.ID > 0 {
+			apiKey = key.ID
 		}
-		if err := debit("tenant", tenantID, t.Available, t.Frozen, supply); err != nil {
+		if err := tx.Exec(`INSERT INTO consumption_log
+		 (consume_no,tenant_id,user_id,task_id,call_key,channel_id,spec_id,api_key_id,app_code,public_model,upstream_model,
+		  billing_mode,request_id,quantity,upstream_request_no,price_snapshot,
+		  tenant_reserved,user_reserved,run_status,billing_status)
+		 VALUES (?,?,?,?, 'chat',?,?,?,'chat',?,?,?,?,1,?,?,?,?,'running','reserved')`,
+			reservation.ConsumeNo, tenantID, userID, reservation.TaskID, route.ChannelID, route.SpecID, apiKey,
+			model, route.UpstreamModel, pricing.BillingMode, r.Header.Get("X-Request-ID"),
+			reservation.ConsumeNo, snap, supply, retail).Error; err != nil {
 			return err
 		}
-		if err := debit("user", userID, u.Available, u.Frozen, retail); err != nil {
+		tx.Raw(`SELECT LAST_INSERT_ID()`).Scan(&reservation.ConsumptionID)
+		reserve := func(accountType string, accountID int64, avail, frozen string, amount float64) error {
+			return tx.Exec(`INSERT INTO point_log (tenant_id,account_type,account_id,source_type,source_no,entry_type,consumption_id,available_before,available_delta,available_after,frozen_before,frozen_delta,frozen_after,actor_type,reason) VALUES (?,?,?,?,?,'reserve',?,?,?,?,?,?,?, 'system','对话预占')`,
+				tenantID, accountType, accountID, "consumption", reservation.ConsumeNo, reservation.ConsumptionID,
+				avail, -amount, parseDecimal(avail)-amount, frozen, amount, parseDecimal(frozen)+amount).Error
+		}
+		if err := reserve("tenant", tenantID, t.Available, t.Frozen, supply); err != nil {
 			return err
 		}
-		if err := tx.Exec(`UPDATE tenant SET available_points=available_points-? WHERE id=?`, supply, tenantID).Error; err != nil {
+		if err := reserve("user", userID, u.Available, u.Frozen, retail); err != nil {
 			return err
 		}
-		return tx.Exec(`UPDATE user SET available_points=available_points-? WHERE tenant_id=? AND id=?`, retail, tenantID, userID).Error
+		if err := tx.Exec(`UPDATE tenant SET available_points=available_points-?,frozen_points=frozen_points+? WHERE id=?`, supply, supply, tenantID).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`UPDATE user SET available_points=available_points-?,frozen_points=frozen_points+? WHERE tenant_id=? AND id=?`, retail, retail, tenantID, userID).Error
 	})
+	return reservation, err
 }
 
-// recordFailedChat writes a zero-point call detail row for a failed upstream
-// call so every call is visible in the admin call log.
-func (s *server) recordFailedChat(r *http.Request, tenantID, userID, apiKeyID int64, model string, result modelhub.ChatResult) {
-	if result.Route.SpecID == 0 {
-		return
-	}
-	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		_, _, err := insertChatCall(tx, r, tenantID, userID, apiKeyID, model, result, randNo("chat"), 0, 0, "failed", "released")
-		return err
+// settleChat finalizes a reservation through the shared billing mechanism:
+// success settles actual points (unused reservation returns to available),
+// failure releases everything. The call-detail row is updated with the
+// route that actually served (or last tried) and the API-key quota is
+// adjusted from the reserved estimate to the settled amount.
+func (s *server) settleChat(r *http.Request, reservation chatReservation, key apiKeyAuth, model string, result modelhub.ChatResult, retail, supply float64, success bool) error {
+	return s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if result.Route.SpecID != 0 {
+			attemptsJSON, _ := json.Marshal(result.Attempts)
+			snap, _ := json.Marshal(map[string]any{"model": model, "upstream_model": result.Route.UpstreamModel,
+				"billing_mode": result.Pricing.BillingMode, "retail": retail, "supply": supply})
+			if err := tx.Exec(`UPDATE consumption_log SET channel_id=?,spec_id=?,upstream_model=?,billing_mode=?,
+			 route_attempts=?,input_tokens=?,output_tokens=?,cache_tokens=?,thinking_tokens=?,tool_tokens=?,
+			 duration_ms=?,price_snapshot=? WHERE id=?`,
+				result.Route.ChannelID, result.Route.SpecID, result.Route.UpstreamModel, result.Pricing.BillingMode,
+				attemptsJSON, int64(result.Usage.Input), int64(result.Usage.Output), int64(result.Usage.Cache),
+				int64(result.Usage.Thinking), int64(result.Usage.Tool), result.DurationMS, snap,
+				reservation.ConsumptionID).Error; err != nil {
+				return err
+			}
+		}
+		usageJSON, _ := json.Marshal(result.UsageRaw)
+		if err := billing.FinalizeTx(r.Context(), tx, reservation.ConsumptionID, billing.FinalizeInput{
+			Success:      success,
+			TenantActual: fmt.Sprintf("%.0f", supply),
+			UserActual:   fmt.Sprintf("%.0f", retail),
+			Usage:        usageJSON,
+			Quantity:     1,
+			Reason:       "对话消费",
+		}); err != nil {
+			return err
+		}
+		if key.ID > 0 {
+			// Quota was charged the estimate at reserve time; refund the
+			// difference (the whole estimate on failure).
+			refund := reservation.Retail
+			if success {
+				refund = reservation.Retail - retail
+			}
+			if refund > 0 {
+				return tx.Exec(`UPDATE api_key SET used_points=GREATEST(used_points-?,0) WHERE id=?`, refund, key.ID).Error
+			}
+		}
+		return nil
 	})
-	if err != nil {
-		s.log.Error("chat_call_log_failed", "error", err)
-	}
-}
-
-func insertChatCall(tx *gorm.DB, r *http.Request, tenantID, userID, apiKeyID int64, model string, result modelhub.ChatResult, consumeNo string, supply, retail float64, runStatus, billingStatus string) (int64, int64, error) {
-	usageJSON, _ := json.Marshal(result.UsageRaw)
-	attemptsJSON, _ := json.Marshal(result.Attempts)
-	taskStatus := runStatus
-	if err := tx.Exec(`INSERT INTO ai_task (task_no,tenant_id,user_id,app_code,operation,status,progress,estimated_points,actual_points,finished_at) VALUES (?,?,?,'chat','chat',?,100,?,?,UTC_TIMESTAMP(6))`,
-		randNo("task"), tenantID, userID, taskStatus, retail, retail).Error; err != nil {
-		return 0, 0, err
-	}
-	var taskID int64
-	tx.Raw(`SELECT LAST_INSERT_ID()`).Scan(&taskID)
-	snap, _ := json.Marshal(map[string]any{"model": model, "upstream_model": result.Route.UpstreamModel,
-		"billing_mode": result.Pricing.BillingMode, "retail": retail, "supply": supply})
-	var apiKey any
-	if apiKeyID > 0 {
-		apiKey = apiKeyID
-	}
-	if err := tx.Exec(`INSERT INTO consumption_log
-	 (consume_no,tenant_id,user_id,task_id,call_key,channel_id,spec_id,api_key_id,app_code,public_model,upstream_model,
-	  billing_mode,request_id,route_attempts,input_tokens,output_tokens,cache_tokens,thinking_tokens,tool_tokens,
-	  quantity,duration_ms,finished_at,upstream_request_no,price_snapshot,usage_snapshot,
-	  tenant_reserved,user_reserved,tenant_actual,user_actual,run_status,billing_status)
-	 VALUES (?,?,?,?, 'chat',?,?,?,'chat',?,?,?,?,?,?,?,?,?,?,1,?,UTC_TIMESTAMP(6),?,?,?,?,?,?,?,?,?)`,
-		consumeNo, tenantID, userID, taskID, result.Route.ChannelID, result.Route.SpecID, apiKey,
-		model, result.Route.UpstreamModel, result.Pricing.BillingMode, r.Header.Get("X-Request-ID"), attemptsJSON,
-		int64(result.Usage.Input), int64(result.Usage.Output), int64(result.Usage.Cache),
-		int64(result.Usage.Thinking), int64(result.Usage.Tool), result.DurationMS,
-		consumeNo, snap, usageJSON, supply, retail, supply, retail, runStatus, billingStatus).Error; err != nil {
-		return 0, 0, err
-	}
-	var consumptionID int64
-	tx.Raw(`SELECT LAST_INSERT_ID()`).Scan(&consumptionID)
-	return taskID, consumptionID, nil
 }

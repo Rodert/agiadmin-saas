@@ -8,9 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
+	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -38,10 +41,11 @@ func (s *server) paymentService() (*payment.Service, error) {
 		NotifyURL: notify, ReturnURL: os.Getenv("PAYMENT_RETURN_URL"),
 		Gateways: map[string]payment.Gateway{"alipay": payment.Alipay{}, "epay": payment.EasyPay{}, "wechat": payment.WeChat{}},
 		ResolveCredentials: func(_ context.Context, ref string) (payment.Credentials, error) {
-			raw := os.Getenv(ref)
-			if raw == "" {
-				raw = os.Getenv("PAYMENT_CREDENTIAL_" + strings.ToUpper(strings.ReplaceAll(ref, "-", "_")))
+			envName, ok := paymentCredentialEnv(ref)
+			if !ok {
+				return payment.Credentials{}, errors.New("invalid credential_ref")
 			}
+			raw := os.Getenv(envName)
 			if raw == "" {
 				return payment.Credentials{}, errors.New("credential env missing")
 			}
@@ -53,6 +57,33 @@ func (s *server) paymentService() (*payment.Service, error) {
 		},
 		OnPaid: s.fulfillPaid, Logger: s.log,
 	})
+}
+
+// paymentCredentialEnv maps a stored credential_ref to the only env names
+// it may read: PAYMENT_CREDENTIAL_<NAME>. A bare name gets the prefix; a
+// ref already carrying the prefix is used as-is. Anything else (paths,
+// lowercase tricks, other env names) is rejected, so a merchant row can
+// never point at an arbitrary process environment variable.
+var credentialRefPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+func paymentCredentialEnv(ref string) (string, bool) {
+	ref = strings.TrimSpace(ref)
+	if !credentialRefPattern.MatchString(ref) {
+		return "", false
+	}
+	name := strings.ToUpper(strings.ReplaceAll(ref, "-", "_"))
+	if strings.HasPrefix(name, "PAYMENT_CREDENTIAL_") {
+		if len(name) == len("PAYMENT_CREDENTIAL_") {
+			return "", false
+		}
+		return name, true
+	}
+	return "PAYMENT_CREDENTIAL_" + name, true
+}
+
+func validCredentialRef(ref string) bool {
+	_, ok := paymentCredentialEnv(ref)
+	return ok
 }
 
 func (s *server) commerceRoutes(mux routeRegistrar) {
@@ -172,6 +203,10 @@ func (s *server) createMembershipOrder(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if plan.SalePriceMinor < 0 {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
 	orderNo := randNo("member")
 	snap, _ := json.Marshal(plan)
 	if err := s.db.WithContext(r.Context()).Exec(`INSERT INTO membership_order (tenant_id,user_id,order_no,plan_id,amount_minor,entitlement_snapshot,settlement_snapshot,state) VALUES (?,?,?,?,?,?,JSON_OBJECT('collect_mode','tenant'),'pending')`, user.TenantID, user.ID, orderNo, plan.ID, plan.SalePriceMinor, snap).Error; err != nil {
@@ -227,6 +262,37 @@ func (s *server) paymentNotifyPlatform(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) paymentNotifyForTenant(w http.ResponseWriter, r *http.Request, tenantID int64) {
+	// WeChat APIv3 sends a JSON body plus Wechatpay-* headers. Pack them
+	// into the exact form keys payment.WeChat.Verify expects
+	// (wechatpay_timestamp/nonce/signature/serial + body); there is no
+	// plaintext out_trade_no, the payment service resolves it from the
+	// encrypted resource. WeChat also expects a JSON ack.
+	if r.Header.Get("Wechatpay-Signature") != "" {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil {
+			wechatAck(w, false)
+			return
+		}
+		form := url.Values{
+			"wechatpay_timestamp": {r.Header.Get("Wechatpay-Timestamp")},
+			"wechatpay_nonce":     {r.Header.Get("Wechatpay-Nonce")},
+			"wechatpay_signature": {r.Header.Get("Wechatpay-Signature")},
+			"wechatpay_serial":    {r.Header.Get("Wechatpay-Serial")},
+			"body":                {string(body)},
+		}
+		svc, err := s.paymentService()
+		if err != nil {
+			wechatAck(w, false)
+			return
+		}
+		if err := svc.HandleNotifyForTenant(r.Context(), tenantID, form); err != nil {
+			s.log.Warn("payment_notify_failed", "error", err)
+			wechatAck(w, false)
+			return
+		}
+		wechatAck(w, true)
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		w.WriteHeader(400)
 		return
@@ -236,38 +302,23 @@ func (s *server) paymentNotifyForTenant(w http.ResponseWriter, r *http.Request, 
 		w.WriteHeader(500)
 		return
 	}
-	// WeChat APIv3 sends JSON + headers; adapter Verify receives form-encoded
-	// bridge fields populated by deployment proxy or native handler below.
-	form := r.Form
-	if r.Header.Get("Wechatpay-Signature") != "" {
-		body := make([]byte, 0)
-		buf := make([]byte, 4096)
-		for {
-			n, e := r.Body.Read(buf)
-			body = append(body, buf[:n]...)
-			if e != nil {
-				break
-			}
-		}
-		form.Set("_wechat_body", string(body))
-		form.Set("_wechat_timestamp", r.Header.Get("Wechatpay-Timestamp"))
-		form.Set("_wechat_nonce", r.Header.Get("Wechatpay-Nonce"))
-		form.Set("_wechat_signature", r.Header.Get("Wechatpay-Signature"))
-		form.Set("_wechat_serial", r.Header.Get("Wechatpay-Serial"))
-		var payload struct {
-			Resource struct {
-				Ciphertext string `json:"ciphertext"`
-			} `json:"resource"`
-		}
-		_ = json.Unmarshal(body, &payload)
-	}
-	if err := svc.HandleNotifyForTenant(r.Context(), tenantID, form); err != nil {
+	if err := svc.HandleNotifyForTenant(r.Context(), tenantID, r.Form); err != nil {
 		s.log.Warn("payment_notify_failed", "error", err)
 		w.WriteHeader(400)
 		fmt.Fprint(w, "fail")
 		return
 	}
 	fmt.Fprint(w, "success")
+}
+
+func wechatAck(w http.ResponseWriter, ok bool) {
+	w.Header().Set("Content-Type", "application/json")
+	if ok {
+		fmt.Fprint(w, `{"code":"SUCCESS","message":"成功"}`)
+		return
+	}
+	w.WriteHeader(http.StatusBadRequest)
+	fmt.Fprint(w, `{"code":"FAIL","message":"失败"}`)
 }
 
 // fulfillPaid is idempotent by order state and point_log source uniqueness.
@@ -297,16 +348,45 @@ func (s *server) fulfillPaid(ctx context.Context, receipt payment.PaidReceipt) e
 				ID, UserID, PlanID, AmountMinor int64
 				State                           string
 				DurationDays                    *int
+				EntitlementSnapshot             []byte
 			}
-			if err := tx.Table("membership_order o").Clauses(clause.Locking{Strength: "UPDATE"}).Select("o.id,o.user_id,o.plan_id,o.amount_minor,o.state,p.duration_days").Joins("JOIN membership_plan p ON p.tenant_id=o.tenant_id AND p.id=o.plan_id").Where("o.tenant_id=? AND o.order_no=?", receipt.TenantID, receipt.OrderNo).Take(&o).Error; err != nil {
+			if err := tx.Table("membership_order o").Clauses(clause.Locking{Strength: "UPDATE"}).Select("o.id,o.user_id,o.plan_id,o.amount_minor,o.state,o.entitlement_snapshot,p.duration_days").Joins("JOIN membership_plan p ON p.tenant_id=o.tenant_id AND p.id=o.plan_id").Where("o.tenant_id=? AND o.order_no=?", receipt.TenantID, receipt.OrderNo).Take(&o).Error; err != nil {
 				return err
+			}
+			// The order-time snapshot wins over later plan edits.
+			var snap map[string]json.RawMessage
+			if json.Unmarshal(o.EntitlementSnapshot, &snap) == nil {
+				if raw, ok := snap["DurationDays"]; ok {
+					var days *int
+					if json.Unmarshal(raw, &days) == nil {
+						o.DurationDays = days
+					}
+				}
 			}
 			if o.State == "paid" {
 				return nil
 			}
+			// Renewal stacks on the latest still-active expiry for the
+			// same plan instead of restarting from now; an existing
+			// permanent membership stays permanent.
 			var ends any
 			if o.DurationDays != nil {
-				ends = time.Now().UTC().AddDate(0, 0, *o.DurationDays)
+				base := time.Now().UTC()
+				var current struct {
+					EndsAt    *time.Time
+					Permanent int64
+				}
+				if err := tx.Raw(`SELECT MAX(ends_at) AS ends_at,COALESCE(SUM(ends_at IS NULL),0) AS permanent FROM user_membership WHERE tenant_id=? AND user_id=? AND plan_id=? AND state='active' AND (ends_at IS NULL OR ends_at>UTC_TIMESTAMP(6)) FOR UPDATE`, receipt.TenantID, o.UserID, o.PlanID).Scan(&current).Error; err != nil {
+					return err
+				}
+				if current.Permanent > 0 {
+					ends = nil // already permanent
+				} else {
+					if current.EndsAt != nil && current.EndsAt.After(base) {
+						base = *current.EndsAt
+					}
+					ends = base.AddDate(0, 0, *o.DurationDays)
+				}
 			}
 			if err := tx.Exec(`INSERT INTO user_membership (tenant_id,user_id,plan_id,source_type,source_no,starts_at,ends_at,state) VALUES (?,?,?,'order',?,UTC_TIMESTAMP(6),?,'active') ON DUPLICATE KEY UPDATE state='active',ends_at=VALUES(ends_at)`, receipt.TenantID, o.UserID, o.PlanID, receipt.OrderNo, ends).Error; err != nil {
 				return err
@@ -376,11 +456,13 @@ func (s *server) recordCommission(tx *gorm.DB, receipt payment.PaidReceipt, buye
 		}{rel2.InviterUserID, cfg.Level2Bps, 2})
 	}
 	totalCommission := int64(0)
+	seen := map[int64]bool{buyerID: true}
 	for _, b := range beneficiaries {
-		if b.id == nil || b.bps <= 0 {
+		if b.id == nil || b.bps <= 0 || seen[*b.id] {
 			continue
 		}
-		amt := amountMinor * int64(b.bps) / 10000
+		seen[*b.id] = true
+		amt := (amountMinor*int64(b.bps) + 5000) / 10000 // half-up
 		totalCommission += amt
 		if err := tx.Exec(`INSERT INTO distribution_commission (tenant_id,order_type,order_no,buyer_user_id,beneficiary_user_id,level,base_minor,rate_bps,amount_minor,settle_at,status) VALUES (?,?,?,?,?,?,?,?,?,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL ? DAY),'pending') ON DUPLICATE KEY UPDATE amount_minor=VALUES(amount_minor)`, receipt.TenantID, receipt.OrderType, receipt.OrderNo, buyerID, *b.id, b.level, amountMinor, b.bps, amt, cfg.SettleDays).Error; err != nil {
 			return err
@@ -392,7 +474,7 @@ func (s *server) recordCommission(tx *gorm.DB, receipt payment.PaidReceipt, buye
 	// Channel fee is recorded in the overall bill; rate from sys_config, default 0.
 	var feeBps int64
 	_ = tx.Raw(`SELECT CAST(config_value AS UNSIGNED) FROM sys_config WHERE scope_type='tenant' AND scope_id=? AND config_key='channel_fee_bps'`, receipt.TenantID).Scan(&feeBps).Error
-	fee := amountMinor * feeBps / 10000
+	fee := (amountMinor*feeBps + 5000) / 10000 // half-up
 	return tx.Exec(`INSERT INTO tenant_settlement_entry (tenant_id,currency,source_type,source_no,action,gross_minor,fee_minor,commission_minor,net_minor) VALUES (?,'CNY',?,?,'collect',?,?,?,?) ON DUPLICATE KEY UPDATE gross_minor=VALUES(gross_minor),fee_minor=VALUES(fee_minor),commission_minor=VALUES(commission_minor),net_minor=VALUES(net_minor)`, receipt.TenantID, receipt.OrderType, receipt.OrderNo, amountMinor, fee, totalCommission, amountMinor-fee-totalCommission).Error
 }
 
@@ -458,10 +540,35 @@ func (s *server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	if in.Name == "" {
 		in.Name = "default"
 	}
+	if len(in.Name) > 120 {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
 	if len(in.Scopes) == 0 {
 		in.Scopes = []string{"chat", "image"}
 	}
-	if in.RateLimit <= 0 {
+	scopesSeen := map[string]bool{}
+	for _, scope := range in.Scopes {
+		if scope != "chat" && scope != "image" && scope != "*" || scopesSeen[scope] {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
+		scopesSeen[scope] = true
+	}
+	if in.QuotaPoints != nil {
+		quota := strings.TrimSpace(*in.QuotaPoints)
+		if quota == "" || strings.HasPrefix(quota, "-") || parseDecimal(quota) < 0 ||
+			fmt.Sprintf("%.0f", parseDecimal(quota)) != quota {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
+		in.QuotaPoints = &quota
+	}
+	if in.RateLimit < 0 || in.RateLimit > 10000 {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	if in.RateLimit == 0 {
 		in.RateLimit = 60
 	}
 	raw := "sk-" + randNo("key")[4:]
@@ -506,8 +613,9 @@ func (s *server) currentOrAPIKeyScope(r *http.Request, scope string) (identity.U
 			Scopes               []byte
 			QuotaPoints          *string
 			UsedPoints           string
+			RateLimitPerMinute   int
 		}
-		err := s.db.WithContext(r.Context()).Table("api_key k").Select("k.id,k.tenant_id,k.user_id,u.account,k.scopes,k.quota_points,k.used_points").Joins("JOIN user u ON u.tenant_id=k.tenant_id AND u.id=k.user_id").Where("k.tenant_id=? AND k.key_hash=? AND k.status='active' AND u.status='active' AND (k.expires_at IS NULL OR k.expires_at>UTC_TIMESTAMP(6))", site(r).ID, hashText(raw)).Take(&row).Error
+		err := s.db.WithContext(r.Context()).Table("api_key k").Select("k.id,k.tenant_id,k.user_id,u.account,k.scopes,k.quota_points,k.used_points,k.rate_limit_per_minute").Joins("JOIN user u ON u.tenant_id=k.tenant_id AND u.id=k.user_id").Where("k.tenant_id=? AND k.key_hash=? AND k.status='active' AND u.status='active' AND (k.expires_at IS NULL OR k.expires_at>UTC_TIMESTAMP(6))", site(r).ID, hashText(raw)).Take(&row).Error
 		if err != nil {
 			return identity.User{}, apiKeyAuth{}, identity.ErrInvalid
 		}
@@ -525,6 +633,9 @@ func (s *server) currentOrAPIKeyScope(r *http.Request, scope string) (identity.U
 		if row.QuotaPoints != nil && parseDecimal(row.UsedPoints) >= parseDecimal(*row.QuotaPoints) {
 			return identity.User{}, apiKeyAuth{}, billing.ErrInsufficientBalance
 		}
+		if err := s.checkAPIKeyRateLimit(r, row.ID, row.RateLimitPerMinute); err != nil {
+			return identity.User{}, apiKeyAuth{}, err
+		}
 		_ = s.db.WithContext(r.Context()).Exec(`UPDATE api_key SET last_used_at=UTC_TIMESTAMP(6) WHERE id=?`, row.ID).Error
 		return identity.User{ID: row.UserID, TenantID: row.TenantID, Account: row.Account}, apiKeyAuth{ID: row.ID, QuotaPoints: row.QuotaPoints, UsedPoints: row.UsedPoints}, nil
 	}
@@ -537,11 +648,22 @@ func (s *server) currentOrAPIKey(r *http.Request) (identity.User, string, error)
 	return user, "", err
 }
 
-// consumeAPIKeyQuota records points spent through an API key.
-func (s *server) consumeAPIKeyQuota(r *http.Request, key apiKeyAuth, points float64) {
-	if key.ID > 0 && points > 0 {
-		_ = s.db.WithContext(r.Context()).Exec(`UPDATE api_key SET used_points=used_points+? WHERE id=?`, points, key.ID).Error
+// checkAPIKeyRateLimit is a fixed-window per-key limit in Redis (the same
+// atomic script as auth attempts). A missing Redis client (unit tests)
+// skips the check; a Redis error fails closed.
+func (s *server) checkAPIKeyRateLimit(r *http.Request, keyID int64, limit int) error {
+	if s.redis == nil || limit <= 0 {
+		return nil
 	}
+	n, err := attempts.Run(r.Context(), s.redis, []string{fmt.Sprintf("agi:apikey:%d", keyID)}, "increment").Int()
+	if err != nil {
+		s.log.Error("api_key_rate_limit_unavailable", "error", err)
+		return billing.ErrRateLimited
+	}
+	if n > limit {
+		return billing.ErrRateLimited
+	}
+	return nil
 }
 
 func (s *server) distributionInfo(w http.ResponseWriter, r *http.Request) {
@@ -563,24 +685,78 @@ func (s *server) createWithdrawal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		AmountMinor int64  `json:"amount_minor"`
-		Method      string `json:"method"`
-		AccountRef  string `json:"account_ref"`
+		AmountMinor    int64  `json:"amount_minor"`
+		Method         string `json:"method"`
+		AccountRef     string `json:"account_ref"`
+		IdempotencyKey string `json:"idempotency_key"`
 	}
 	if !s.decode(w, r, &in) {
 		return
 	}
-	if in.AmountMinor <= 0 || in.Method == "" || in.AccountRef == "" {
+	in.Method = strings.TrimSpace(in.Method)
+	in.AccountRef = strings.TrimSpace(in.AccountRef)
+	idempotencyKey := strings.TrimSpace(in.IdempotencyKey)
+	if idempotencyKey == "" {
+		idempotencyKey = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	}
+	if in.AmountMinor <= 0 || in.Method == "" || in.AccountRef == "" || len(idempotencyKey) > 128 {
 		s.fail(w, r, billing.ErrInput)
 		return
 	}
+	// A supplied idempotency key deterministically names the withdrawal,
+	// so a retry returns the original row instead of freezing twice.
 	withdrawNo := randNo("withdraw")
+	if idempotencyKey != "" {
+		withdrawNo = "withdraw_" + fmt.Sprintf("%x", hashText(fmt.Sprintf("%d:%d:%s", user.TenantID, user.ID, idempotencyKey)))[:24]
+	}
+	state := "pending"
 	err = s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		var cfg struct {
+			Enabled          bool
+			MinWithdrawMinor int64
+		}
+		if err := tx.Table("distribution_config").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tenant_id=?", user.TenantID).Take(&cfg).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return billing.ErrInput
+			}
+			return err
+		}
+		if !cfg.Enabled || in.AmountMinor < cfg.MinWithdrawMinor {
+			return billing.ErrInput
+		}
+		if idempotencyKey != "" {
+			var existing struct {
+				AmountMinor         int64
+				DestinationSnapshot []byte
+				State               string
+			}
+			lookup := tx.Table("distribution_withdrawal").
+				Select("amount_minor,destination_snapshot,state").
+				Where("tenant_id=? AND user_id=? AND withdraw_no=?", user.TenantID, user.ID, withdrawNo).
+				Take(&existing)
+			if lookup.Error == nil {
+				var snap struct {
+					Method     string `json:"method"`
+					AccountRef string `json:"account_ref"`
+				}
+				_ = json.Unmarshal(existing.DestinationSnapshot, &snap)
+				if existing.AmountMinor != in.AmountMinor || snap.Method != in.Method || snap.AccountRef != in.AccountRef {
+					return billing.ErrConflict
+				}
+				state = existing.State
+				return nil
+			}
+			if !errors.Is(lookup.Error, gorm.ErrRecordNotFound) {
+				return lookup.Error
+			}
+		}
 		// Settle matured commissions first.
 		if err := tx.Exec(`UPDATE distribution_account a JOIN (SELECT beneficiary_user_id,SUM(amount_minor-reversed_minor) amt FROM distribution_commission WHERE tenant_id=? AND beneficiary_user_id=? AND status='pending' AND settle_at<=UTC_TIMESTAMP(6) GROUP BY beneficiary_user_id) c ON c.beneficiary_user_id=a.user_id SET a.pending=GREATEST(a.pending-c.amt,0),a.available=a.available+c.amt WHERE a.tenant_id=? AND a.user_id=?`, user.TenantID, user.ID, user.TenantID, user.ID).Error; err != nil {
 			return err
 		}
 		_ = tx.Exec(`UPDATE distribution_commission SET status='available' WHERE tenant_id=? AND beneficiary_user_id=? AND status='pending' AND settle_at<=UTC_TIMESTAMP(6)`, user.TenantID, user.ID).Error
+		_ = tx.Exec(`INSERT INTO distribution_account (tenant_id,user_id) VALUES (?,?) ON DUPLICATE KEY UPDATE user_id=user_id`, user.TenantID, user.ID).Error
 		var acct struct{ Available int64 }
 		if err := tx.Table("distribution_account").Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id=? AND user_id=?", user.TenantID, user.ID).Take(&acct).Error; err != nil {
 			return err
@@ -603,8 +779,9 @@ func (s *server) createWithdrawal(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	reply(w, 201, map[string]any{"withdraw_no": withdrawNo, "state": "pending"})
+	reply(w, 201, map[string]any{"withdraw_no": withdrawNo, "state": state})
 }
+
 func (s *server) storageInfo(w http.ResponseWriter, r *http.Request) {
 	user, _, err := s.current(r)
 	if err != nil {

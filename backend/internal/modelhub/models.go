@@ -21,7 +21,6 @@ type AvailableModel struct {
 	ProviderType  string `json:"provider_type"`
 	BillingMode   string `json:"billing_mode"`
 	DefaultRetail string `json:"default_retail"`
-	DefaultSupply string `json:"default_supply"`
 	PriceJSON     string `json:"price_json,omitempty"`
 	MaxQuantity   int    `json:"max_quantity"`
 	ChannelCount  int64  `json:"channel_count"`
@@ -47,7 +46,7 @@ func ListAvailableModels(ctx context.Context, db *gorm.DB) ([]AvailableModel, er
 	result := []AvailableModel{}
 	err := db.WithContext(ctx).Raw(`SELECT id,id AS spec_id,spec_code,public_model AS model,public_model,
 	 app_code,app_code AS capability,provider_type AS vendor,provider_type,
-	 billing_mode,default_retail,default_supply,price_json,max_quantity,channel_count
+	 billing_mode,default_retail,price_json,max_quantity,channel_count
 	 FROM (` + representativeSpecs + `) models ORDER BY provider_type,public_model`).Scan(&result).Error
 	return result, err
 }

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"agiadmin/backend/internal/billing"
 	"agiadmin/backend/internal/modelhub"
 	"agiadmin/backend/internal/task"
+	"agiadmin/backend/payment"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -25,10 +27,10 @@ func (s *server) extendedAdmin(mux routeRegistrar, platform bool, protect adminG
 			s.rows(w, r, `SELECT * FROM finance_adjustment ORDER BY id DESC LIMIT 100`)
 		}))
 	}
-	mux.HandleFunc("GET /v1/admin/call-logs", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+	mux.HandleFunc("GET /v1/admin/call-logs", protect("call-logs", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 		s.callLogs(w, r, scopeID, platform)
 	}))
-	mux.HandleFunc("GET /v1/admin/call-logs/options", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+	mux.HandleFunc("GET /v1/admin/call-logs/options", protect("call-logs", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 		s.callLogOptions(w, r, scopeID, platform)
 	}))
 	mux.HandleFunc("GET /v1/admin/commerce", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
@@ -43,11 +45,11 @@ func (s *server) extendedAdmin(mux routeRegistrar, platform bool, protect adminG
 	mux.HandleFunc("POST /v1/admin/recharge-packages", protect("commerce", s.savePackage))
 	mux.HandleFunc("POST /v1/admin/membership-plans", protect("commerce", s.savePlan))
 	mux.HandleFunc("POST /v1/admin/payment-merchants", protect("commerce", s.saveMerchant))
-	mux.HandleFunc("POST /v1/admin/redemption-batches", protect("commerce", s.createCodes))
-	mux.HandleFunc("GET /v1/admin/redemption-codes", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+	mux.HandleFunc("POST /v1/admin/redemption-batches", protect("redemption-codes", s.createCodes))
+	mux.HandleFunc("GET /v1/admin/redemption-codes", protect("redemption-codes", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 		s.redemptionCodes(w, r, scopeID, platform)
 	}))
-	mux.HandleFunc("POST /v1/admin/redemption-codes/{id}/void", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+	mux.HandleFunc("POST /v1/admin/redemption-codes/{id}/void", protect("redemption-codes", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 		s.voidRedemptionCode(w, r, scopeID, platform)
 	}))
 	mux.HandleFunc("GET /v1/admin/withdrawals", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
@@ -135,13 +137,50 @@ func (s *server) annualFee(w http.ResponseWriter, r *http.Request, _ int64, acto
 	if in.Currency == "" {
 		in.Currency = "CNY"
 	}
-	if in.Years <= 0 {
-		in.Years = 1
+	in.ProofRef = strings.TrimSpace(in.ProofRef)
+	if tenantID <= 0 || in.AmountMinor <= 0 || in.ProofRef == "" || len(in.ProofRef) > 255 ||
+		in.Years < 1 || in.Years > 10 || len(in.Currency) > 12 {
+		s.fail(w, r, billing.ErrInput)
+		return
 	}
 	now := time.Now().UTC()
-	expires := now.AddDate(in.Years, 0, 0)
+	var expires time.Time
 	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(`INSERT INTO tenant_annual_fee (tenant_id,amount_minor,currency,starts_at,expires_at,proof_ref,operator_id) VALUES (?,?,?,?,?,?,?)`, tenantID, in.AmountMinor, in.Currency, now, expires, in.ProofRef, actor.ID).Error; err != nil {
+		var tenantRow struct {
+			ContractExpiresAt *time.Time
+		}
+		if err := tx.Table("tenant").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("contract_expires_at").Where("id=?", tenantID).Take(&tenantRow).Error; err != nil {
+			return err
+		}
+		// Proof idempotency: the same proof for this tenant returns the
+		// original record instead of extending twice; a different amount
+		// under the same proof is a conflict.
+		var prior struct {
+			AmountMinor int64
+			Currency    string
+			ExpiresAt   time.Time
+		}
+		lookup := tx.Table("tenant_annual_fee").
+			Select("amount_minor,currency,expires_at").
+			Where("tenant_id=? AND proof_ref=?", tenantID, in.ProofRef).Take(&prior)
+		if lookup.Error == nil {
+			if prior.AmountMinor != in.AmountMinor || prior.Currency != in.Currency {
+				return billing.ErrConflict
+			}
+			expires = prior.ExpiresAt
+			return nil
+		}
+		if !errors.Is(lookup.Error, gorm.ErrRecordNotFound) {
+			return lookup.Error
+		}
+		// Renewal stacks on the current contract expiry when still valid.
+		base := now
+		if tenantRow.ContractExpiresAt != nil && tenantRow.ContractExpiresAt.After(base) {
+			base = *tenantRow.ContractExpiresAt
+		}
+		expires = base.AddDate(in.Years, 0, 0)
+		if err := tx.Exec(`INSERT INTO tenant_annual_fee (tenant_id,amount_minor,currency,starts_at,expires_at,proof_ref,operator_id) VALUES (?,?,?,?,?,?,?)`, tenantID, in.AmountMinor, in.Currency, base, expires, in.ProofRef, actor.ID).Error; err != nil {
 			return err
 		}
 		status := "active"
@@ -156,10 +195,15 @@ func (s *server) annualFee(w http.ResponseWriter, r *http.Request, _ int64, acto
 	}
 	reply(w, 201, map[string]any{"expires_at": expires})
 }
+
 func (s *server) reviewContent(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
 	typ := r.PathValue("type")
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	reason := r.URL.Query().Get("reason")
+	reason := strings.TrimSpace(r.URL.Query().Get("reason"))
+	if reason == "" || len(reason) > 255 {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
 	var tenantID int64
 	var content string
 	var err error
@@ -176,7 +220,10 @@ func (s *server) reviewContent(w http.ResponseWriter, r *http.Request, _ int64, 
 		s.fail(w, r, err)
 		return
 	}
-	_ = s.db.WithContext(r.Context()).Exec(`INSERT INTO content_access_log (tenant_id,admin_id,resource_type,resource_id,reason) VALUES (?,?,?,?,?)`, tenantID, actor.ID, typ, id, reason).Error
+	if err := s.db.WithContext(r.Context()).Exec(`INSERT INTO content_access_log (tenant_id,admin_id,resource_type,resource_id,reason) VALUES (?,?,?,?,?)`, tenantID, actor.ID, typ, id, reason).Error; err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	reply(w, 200, map[string]any{"tenant_id": tenantID, "type": typ, "id": id, "content": content})
 }
 func (s *server) replayJob(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
@@ -218,9 +265,16 @@ func (s *server) savePlan(w http.ResponseWriter, r *http.Request, scopeID int64,
 	if !s.decode(w, r, &in) {
 		return
 	}
-	if scopeID == 0 || in.Code == "" || in.Name == "" {
+	if scopeID == 0 || in.Code == "" || in.Name == "" || in.PriceMinor < 0 ||
+		(in.DurationDays != nil && (*in.DurationDays <= 0 || *in.DurationDays > 36500)) {
 		s.fail(w, r, billing.ErrInput)
 		return
+	}
+	for _, appCode := range in.Apps {
+		if appCode != "chat" && appCode != "image" {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
 	}
 	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`INSERT INTO membership_plan (tenant_id,plan_code,name,sale_price_minor,duration_days,status) VALUES (?,?,?,?,?,'active') ON DUPLICATE KEY UPDATE name=VALUES(name),sale_price_minor=VALUES(sale_price_minor),duration_days=VALUES(duration_days),status='active'`, scopeID, in.Code, in.Name, in.PriceMinor, in.DurationDays).Error; err != nil {
@@ -258,7 +312,14 @@ func (s *server) saveMerchant(w http.ResponseWriter, r *http.Request, scopeID in
 	if !s.decode(w, r, &in) {
 		return
 	}
-	if scopeID == 0 || in.Channel == "" || in.MerchantNo == "" || in.CredentialRef == "" || in.PaymentKey == "" {
+	in.Channel = strings.ToLower(strings.TrimSpace(in.Channel))
+	in.CredentialRef = strings.TrimSpace(in.CredentialRef)
+	in.GatewayURL = strings.TrimSpace(in.GatewayURL)
+	if scopeID == 0 || in.MerchantNo == "" || in.PaymentKey == "" ||
+		(in.Channel != "alipay" && in.Channel != "epay" && in.Channel != "wechat") ||
+		!validCredentialRef(in.CredentialRef) ||
+		payment.ValidateGatewayURL(in.GatewayURL) != nil ||
+		in.AmountScale < 0 || in.AmountScale > 8 {
 		s.fail(w, r, billing.ErrInput)
 		return
 	}
@@ -272,9 +333,15 @@ func (s *server) saveMerchant(w http.ResponseWriter, r *http.Request, scopeID in
 		in.DisplayName = in.Channel
 	}
 	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		var existing struct{ OwnerID int64 }
-		tx.Raw(`SELECT m.owner_id FROM payment_merchant_method opt JOIN payment_merchant m ON m.id=opt.merchant_id WHERE opt.payment_key=? FOR UPDATE`, in.PaymentKey).Scan(&existing)
-		if existing.OwnerID != 0 && existing.OwnerID != scopeID {
+		// payment_key is globally unique: any existing key conflicts.
+		// Never upsert, which could silently reassign the key (and its
+		// checkout traffic) to another merchant/owner.
+		var existing struct{ MerchantID int64 }
+		lookup := tx.Raw(`SELECT merchant_id FROM payment_merchant_method WHERE payment_key=? FOR UPDATE`, in.PaymentKey).Scan(&existing)
+		if lookup.Error != nil {
+			return lookup.Error
+		}
+		if lookup.RowsAffected > 0 {
 			return billing.ErrConflict
 		}
 		if err := tx.Exec(`INSERT INTO payment_merchant (owner_type,owner_id,channel,merchant_no,name,gateway_url,app_id,credential_ref,status) VALUES ('tenant',?,?,?,?,?,?,?,'active')`, scopeID, in.Channel, in.MerchantNo, in.Name, in.GatewayURL, in.AppID, in.CredentialRef).Error; err != nil {
@@ -282,7 +349,7 @@ func (s *server) saveMerchant(w http.ResponseWriter, r *http.Request, scopeID in
 		}
 		var merchantID int64
 		tx.Raw(`SELECT LAST_INSERT_ID()`).Scan(&merchantID)
-		return tx.Exec(`INSERT INTO payment_merchant_method (merchant_id,payment_key,display_name,currency,amount_scale,upstream_type,status) VALUES (?,?,?,?,?,?,'active') ON DUPLICATE KEY UPDATE merchant_id=VALUES(merchant_id),display_name=VALUES(display_name),currency=VALUES(currency),amount_scale=VALUES(amount_scale),upstream_type=VALUES(upstream_type),status='active'`, merchantID, in.PaymentKey, in.DisplayName, in.Currency, in.AmountScale, in.UpstreamType).Error
+		return tx.Exec(`INSERT INTO payment_merchant_method (merchant_id,payment_key,display_name,currency,amount_scale,upstream_type,status) VALUES (?,?,?,?,?,?,'active')`, merchantID, in.PaymentKey, in.DisplayName, in.Currency, in.AmountScale, in.UpstreamType).Error
 	})
 	if err != nil {
 		s.fail(w, r, err)
@@ -344,6 +411,11 @@ func (s *server) reviewWithdrawal(w http.ResponseWriter, r *http.Request, scopeI
 	if !s.decode(w, r, &in) {
 		return
 	}
+	in.PayoutRef = strings.TrimSpace(in.PayoutRef)
+	if in.Approve && (in.PayoutRef == "" || len(in.PayoutRef) > 160) {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
 	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
 		var row struct {
 			UserID, AmountMinor int64
@@ -402,7 +474,7 @@ func (s *server) saveDistribution(w http.ResponseWriter, r *http.Request, scopeI
 	if !s.decode(w, r, &in) {
 		return
 	}
-	if scopeID == 0 || in.Level1Bps < 0 || in.Level2Bps < 0 || in.Level1Bps+in.Level2Bps > 10000 {
+	if scopeID == 0 || in.Level1Bps < 0 || in.Level2Bps < 0 || in.Level1Bps+in.Level2Bps > 10000 || in.SettleDays < 0 || in.MinWithdrawMinor < 0 {
 		s.fail(w, r, billing.ErrInput)
 		return
 	}

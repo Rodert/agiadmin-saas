@@ -54,12 +54,6 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 
 	protect := func(feature string, handler adminHandler) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			for _, frozen := range []string{"departments", "posts", "dicts", "notices", "jobs", "codegen"} {
-				if feature == frozen || strings.HasPrefix(feature, frozen+"-") {
-					reply(w, 404, map[string]string{"error": "not_found"})
-					return
-				}
-			}
 			scopeID := scope(r)
 			systemScope := system.PlatformScope()
 			adminType := "platform_admin"
@@ -147,6 +141,8 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 		}
 	}
 	s.extendedAdmin(mux, platform, protect)
+	s.alertingRoutes(mux, platform, protect)
+	s.moderationRoutes(mux, platform, protect)
 	s.management(mux, platform, protect)
 	s.systemManagement(mux, platform, protect)
 	mux.HandleFunc("GET /v1/admin/"+area+"/menu", protect("menu", func(w http.ResponseWriter, r *http.Request, scopeID int64, actor adminActor) {

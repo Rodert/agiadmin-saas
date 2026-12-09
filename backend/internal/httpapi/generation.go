@@ -2,10 +2,11 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
-	"strconv"
 
+	"agiadmin/backend/internal/moderation"
 	"agiadmin/backend/internal/task"
 )
 
@@ -31,20 +32,18 @@ func (s *server) submitImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := task.SubmitImage(r.Context(), s.db, task.SubmitImageInput{
-		TenantID: user.TenantID, UserID: user.ID, IdempotencyKey: body.IdempotencyKey,
+		TenantID: user.TenantID, UserID: user.ID, APIKeyID: key.ID, IdempotencyKey: body.IdempotencyKey,
 		Prompt: body.Prompt, Params: body.Params, SpecID: body.SpecID, RequestedCount: body.RequestedCount,
 	})
 	if err != nil {
+		var blocked *moderation.BlockedError
+		if errors.As(err, &blocked) {
+			replyContentBlocked(w, blocked.Result)
+			return
+		}
 		s.fail(w, r, err)
 		return
-	}
-	if result.Created {
-		if pts, err := parseRetail(result.RetailPoints); err == nil {
-			s.consumeAPIKeyQuota(r, key, pts)
-		}
 	}
 	w.Header().Set("Location", routePrefix(r)+"/v1/tasks/"+result.TaskNo)
 	reply(w, http.StatusAccepted, result)
 }
-
-func parseRetail(v string) (float64, error) { return strconv.ParseFloat(v, 64) }

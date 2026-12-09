@@ -20,7 +20,7 @@ const customHost = ref('')
 const txtInfo = ref(null) // { host, txt_record, txt_value, status } after adding a custom domain
 const removing = ref(null)
 
-const canWrite = computed(() => can('commerce') || can('domains-write') || can('tenants-create'))
+const canWrite = computed(() => can('domains'))
 const tenantDomainStatus = computed(() => tenant.value?.domain_status || (domains.value.some(d => d.status === 'active') ? 'active' : domains.value.length ? 'pending' : 'unbound'))
 
 const kindLabel = (domain) => domain.kind === 'custom' ? '自有域名' : domain.kind === 'platform_subdomain' ? '平台二级域名' : (domain.kind || '域名')

@@ -9,14 +9,12 @@
 ## 必填环境变量
 见根目录 `.env.example`。真实密钥只放部署环境或密钥管理系统，不入仓：
 - 模型渠道 API Key 在平台后台「模型渠道」中填写（只写不读、列表仅掩码），不要写进仓库或前端代码。
-- 支付商户 `credential_ref` 指向的环境变量名，值为 JSON：`{"secret":"...","private_key":"...","provider_public_key":"..."}`；微信需在 JSON 中提供 APIv3 密钥与商户私钥等字段（见微信适配器说明）。
+- 支付商户 `credential_ref` 指向的环境变量名（或 `PAYMENT_CREDENTIAL_<REF 大写、- 转 _>`），值为 JSON，键名与 `payment.Credentials` 字段一致（大小写不敏感，但下划线键名不识别）：`{"Secret":"...","PrivateKey":"...","ProviderPublicKey":"..."}`。易支付用 `Secret`（签名密钥）；支付宝用 `PrivateKey`（应用私钥）+ `ProviderPublicKey`（支付宝公钥）；微信用 `Secret`（APIv3 密钥，32 字节）+ `PrivateKey`（商户私钥，可写 `证书序列号:私钥`）+ `ProviderPublicKey`（平台公钥，可写 `序列号:公钥`）。非 JSON 的纯文本值按 `Secret` 处理。
 - `PAYMENT_NOTIFY_URL` 必须是公网 HTTPS 回调地址。
 
 ## 初始账号
 本地 Docker Compose（根目录 `docker-compose.yaml`）直接 `docker compose up -d --build` 即可，`init` 服务幂等创建固定初始账号：平台管理员 `admin` / `admin123456`，演示租户（`demo`）管理员 `admin` / `admin123456`。首次登录强制改密，重复启动不会重置已改密码。
-生产部署（`docker-compose.yaml`）不要使用默认密钥：在 `.env` 覆盖 `MYSQL_PASSWORD`、`MYSQL_ROOT_PASSWORD`、`TOKEN_SECRET` 等，并用环境变量注入初始密码初始化：
-- `PLATFORM_ADMIN_PASSWORD=<强密码> agiadmin create-platform-admin -account admin`
-- `TENANT_ADMIN_PASSWORD=<强密码> agiadmin create-tenant -sn <编码> -name <站名> -admin admin`
+生产部署（`docker-compose.yaml`）不要使用默认密钥：在 `.env` 覆盖 `MYSQL_PASSWORD`、`MYSQL_ROOT_PASSWORD`、`TOKEN_SECRET`、`INITIAL_ADMIN_PASSWORD` 等。注意 compose 的 `init` 服务始终执行演示种子（`seed-demo`）：幂等创建平台管理员 `admin`、演示租户 `demo` 及其管理员，初始密码取 `INITIAL_ADMIN_PASSWORD`（未设置时默认 `admin123456`）；已存在的账号不重置，重复启动不会重置已改密码。生产环境如不想要演示租户/演示渠道，需在首次启动后停用演示租户，或改用命令行建号（`create-platform-admin` 读 `PLATFORM_ADMIN_PASSWORD`，`create-tenant` 读 `TENANT_ADMIN_PASSWORD`）并自行处理种子。普通用户在租户站点自助注册（邮箱或手机号），无需预置。
 - 普通用户在租户站点自助注册（邮箱或手机号），无需预置。
 
 所有管理员创建入口（初始化命令、平台后台开租户、管理员管理页新增）设置的都是初始密码：首次登录必须修改，新密码不能与初始密码相同；改密前除入口信息与改密接口外，其他管理接口返回 403 `must_change_password`。普通用户自助注册不强制改密。
@@ -30,6 +28,6 @@
 6. 租户对公采购供货积分，平台管理员手动上分并填写凭证。
 
 ## 运维
-- 每日备份 MySQL 与 OSS；定期恢复演练。
-- 监控 API/Worker 健康、任务 dead/unknown、支付回调失败、供货积分低水位、OSS 用量。
+- 每日备份 MySQL 并定期恢复演练。资产转存/OSS 清理当前未接线（见 [business-logic.md](business-logic.md)），生图结果只登记上游地址，不要把 OSS 当已上线备份对象。
+- 监控 API/Worker 健康、任务 dead/unknown、支付回调失败（无自动查单补偿调度，回调丢失需人工核对）、供货积分低水位。存储 `used_bytes` 当前不随生成更新，不能作真实用量监控。
 - 日志不得记录密码、API Key、支付密钥或完整提示词。

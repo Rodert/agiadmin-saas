@@ -63,13 +63,33 @@ func MarkUnknown(ctx context.Context, db *gorm.DB, jobID int64, token, reason st
 	})
 }
 
+// ReplayDead requeues a dead-letter job only. Failed jobs already released
+// their points and unknown jobs may have been accepted upstream, so neither
+// may be replayed directly. Job and task move atomically; the original
+// point reservation (still frozen for dead jobs) is reused.
 func ReplayDead(ctx context.Context, db *gorm.DB, jobID int64) error {
-	r := db.WithContext(ctx).Exec(`UPDATE ai_task_job SET status='pending',attempts=0,dead_at=NULL,next_run_at=UTC_TIMESTAMP(6),last_error='' WHERE id=? AND status IN ('dead','unknown','failed')`, jobID)
-	if r.Error != nil {
-		return r.Error
-	}
-	if r.RowsAffected != 1 {
-		return errors.New("job is not replayable")
-	}
-	return db.WithContext(ctx).Exec(`UPDATE ai_task t JOIN ai_task_job j ON j.task_id=t.id SET t.status='queued',t.finished_at=NULL WHERE j.id=?`, jobID).Error
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row struct{ TenantID, TaskID int64 }
+		if err := tx.Raw(`SELECT tenant_id,task_id FROM ai_task_job WHERE id=? AND status='dead' FOR UPDATE`, jobID).Scan(&row).Error; err != nil {
+			return err
+		}
+		if row.TaskID == 0 {
+			return errors.New("job is not replayable")
+		}
+		updated := tx.Exec(`UPDATE ai_task_job SET status='pending',attempts=0,dead_at=NULL,next_run_at=UTC_TIMESTAMP(6),last_error='' WHERE id=? AND status='dead'`, jobID)
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return errors.New("job is not replayable")
+		}
+		taskUpdated := tx.Exec(`UPDATE ai_task SET status='queued',finished_at=NULL WHERE tenant_id=? AND id=? AND status='dead'`, row.TenantID, row.TaskID)
+		if taskUpdated.Error != nil {
+			return taskUpdated.Error
+		}
+		if taskUpdated.RowsAffected != 1 {
+			return errors.New("job is not replayable")
+		}
+		return nil
+	})
 }

@@ -76,9 +76,6 @@ func LoadAccess(ctx context.Context, db *gorm.DB, scope Scope, adminType string,
 			continue
 		}
 		seen[row.MenuID] = true
-		if scope.Type == "tenant" && (row.MenuKey == "codegen" || row.Permission == "codegen") {
-			continue
-		}
 		access.MenuIDs = append(access.MenuIDs, row.MenuID)
 		if row.MenuType == "directory" {
 			continue // directories group pages; they grant no permission
@@ -309,9 +306,6 @@ func SaveMenu(ctx context.Context, db *gorm.DB, scope Scope, id int64, in MenuIn
 			return ErrInput
 		}
 		parentID = &value
-	}
-	if scope.Type == "tenant" && (in.Key == "codegen" || strings.TrimSpace(in.Permission) == "codegen") {
-		return ErrInput
 	}
 	values := []any{parentID, in.Key, in.Name, strings.TrimSpace(in.RoutePath), strings.TrimSpace(in.Icon), strings.TrimSpace(in.Permission), in.MenuType, in.Sort, *in.Visible, in.Status}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

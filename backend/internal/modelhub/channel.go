@@ -146,12 +146,22 @@ func loadChannelSecret(ctx context.Context, db *gorm.DB, id int64) (channelSecre
 	return row, err
 }
 
+// ValidProviderType is the closed set of upstream protocols. "demo" is
+// the local seed channel only.
+func ValidProviderType(providerType string) bool {
+	switch strings.ToLower(strings.TrimSpace(providerType)) {
+	case "openai", "claude", "grok", "deepseek", "demo":
+		return true
+	}
+	return false
+}
+
 func SaveChannel(ctx context.Context, db *gorm.DB, id int64, in ChannelInput) (Channel, error) {
 	in.Code = strings.TrimSpace(in.Code)
 	in.Name = strings.TrimSpace(in.Name)
-	in.ProviderType = strings.TrimSpace(in.ProviderType)
+	in.ProviderType = strings.ToLower(strings.TrimSpace(in.ProviderType))
 	if in.ProviderType == "" {
-		in.ProviderType = strings.TrimSpace(in.Vendor)
+		in.ProviderType = strings.ToLower(strings.TrimSpace(in.Vendor))
 	}
 	in.Remark = strings.TrimSpace(in.Remark)
 	in.Endpoint = strings.TrimSpace(in.Endpoint)
@@ -168,7 +178,7 @@ func SaveChannel(ctx context.Context, db *gorm.DB, id int64, in ChannelInput) (C
 	}
 	if utf8.RuneCountInString(in.Code) < 1 || utf8.RuneCountInString(in.Code) > 64 ||
 		utf8.RuneCountInString(in.Name) > 120 ||
-		utf8.RuneCountInString(in.ProviderType) < 1 || utf8.RuneCountInString(in.ProviderType) > 64 ||
+		!ValidProviderType(in.ProviderType) ||
 		utf8.RuneCountInString(in.Remark) > 255 ||
 		utf8.RuneCountInString(in.Endpoint) < 1 || utf8.RuneCountInString(in.Endpoint) > 512 ||
 		utf8.RuneCountInString(secret) > 512 || (in.Status != "active" && in.Status != "disabled") {

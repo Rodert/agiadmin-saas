@@ -120,13 +120,22 @@ func FetchModels(ctx context.Context, db *gorm.DB, channelID int64, options Fetc
 	if err != nil {
 		return nil, err
 	}
-	providerType := strings.TrimSpace(options.ProviderType)
+	providerType := strings.ToLower(strings.TrimSpace(options.ProviderType))
 	if providerType == "" {
 		providerType = channel.ProviderType
+	}
+	if !ValidProviderType(providerType) {
+		return nil, ErrInput
 	}
 	endpoint := strings.TrimSpace(options.Endpoint)
 	if endpoint == "" {
 		endpoint = channel.Endpoint
+	}
+	// Changing the endpoint requires a freshly supplied secret: the stored
+	// key must never be sent to a new address the caller typed in.
+	endpointChanged := strings.TrimSuffix(endpoint, "/") != strings.TrimSuffix(strings.TrimSpace(channel.Endpoint), "/")
+	if endpointChanged && strings.TrimSpace(options.Secret) == "" && strings.TrimSpace(options.SecretRef) == "" {
+		return nil, ErrSecretMissing
 	}
 	secret := strings.TrimSpace(options.Secret)
 	if secret == "" {

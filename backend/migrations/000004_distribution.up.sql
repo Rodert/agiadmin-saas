@@ -17,22 +17,6 @@ CREATE TABLE `distribution_config` (
     CHECK (level1_bps >= 0 AND level2_bps >= 0 AND level1_bps + level2_bps <= 10000)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='租户分销设置';
 
-CREATE TABLE `distribution_package_rule` (
-    id BIGINT NOT NULL AUTO_INCREMENT,
-    `tenant_id` BIGINT NOT NULL,
-    `order_type` VARCHAR(24) NOT NULL,
-    `package_id` BIGINT NOT NULL,
-    `mode` VARCHAR(16) NOT NULL,
-    `level1_bps` INT NOT NULL DEFAULT 0,
-    `level2_bps` INT NOT NULL DEFAULT 0,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_tenant_id_order_type_package_id (tenant_id,order_type,package_id),
-    FOREIGN KEY (tenant_id) REFERENCES `tenant` (id),
-    CHECK (order_type IN ('recharge','membership') AND mode IN ('inherit','override','disabled')),
-    CHECK (level1_bps >= 0 AND level2_bps >= 0 AND level1_bps + level2_bps <= 10000)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='套餐推广规则';
-
 CREATE TABLE `distribution_relation` (
     id BIGINT NOT NULL AUTO_INCREMENT,
     `tenant_id` BIGINT NOT NULL,
@@ -48,47 +32,6 @@ CREATE TABLE `distribution_relation` (
     FOREIGN KEY (tenant_id,inviter_user_id) REFERENCES `user` (tenant_id,id),
     CHECK (user_id <> inviter_user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='推荐关系';
-
-CREATE TABLE `distribution_relation_log` (
-    id BIGINT NOT NULL AUTO_INCREMENT,
-    `tenant_id` BIGINT NOT NULL,
-    `user_id` BIGINT NOT NULL,
-    `old_inviter_id` BIGINT NULL,
-    `new_inviter_id` BIGINT NULL,
-    `actor_id` BIGINT NOT NULL,
-    `reason` VARCHAR(255) NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    PRIMARY KEY (id),
-    FOREIGN KEY (tenant_id,user_id) REFERENCES `user` (tenant_id,id),
-    FOREIGN KEY (tenant_id,old_inviter_id) REFERENCES `user` (tenant_id,id),
-    FOREIGN KEY (tenant_id,new_inviter_id) REFERENCES `user` (tenant_id,id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='推荐关系调整记录';
-
-CREATE TABLE `distribution_poster_template` (
-    id BIGINT NOT NULL AUTO_INCREMENT,
-    `tenant_id` BIGINT NOT NULL,
-    `name` VARCHAR(120) NOT NULL,
-    `draft_json` JSON NOT NULL,
-    `revision` INT NOT NULL DEFAULT 1,
-    `published_version` INT NULL,
-    `status` VARCHAR(16) NOT NULL DEFAULT 'draft',
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_tenant_id_id (tenant_id,id),
-    FOREIGN KEY (tenant_id) REFERENCES `tenant` (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='海报草稿';
-
-CREATE TABLE `distribution_poster_version` (
-    id BIGINT NOT NULL AUTO_INCREMENT,
-    `tenant_id` BIGINT NOT NULL,
-    `template_id` BIGINT NOT NULL,
-    `revision` INT NOT NULL,
-    `layout_json` JSON NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_tenant_id_template_id_revision (tenant_id,template_id,revision),
-    FOREIGN KEY (tenant_id,template_id) REFERENCES `distribution_poster_template` (tenant_id,id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='已发布的海报版本';
 
 CREATE TABLE `distribution_commission` (
     id BIGINT NOT NULL AUTO_INCREMENT,
@@ -129,23 +72,6 @@ CREATE TABLE `distribution_account` (
     FOREIGN KEY (tenant_id,user_id) REFERENCES `user` (tenant_id,id),
     CHECK (LEAST(pending,available,frozen,withdrawn,receivable) >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='推广人佣金账户（分）';
-
-CREATE TABLE `distribution_account_log` (
-    id BIGINT NOT NULL AUTO_INCREMENT,
-    `tenant_id` BIGINT NOT NULL,
-    `user_id` BIGINT NOT NULL,
-    `bucket` VARCHAR(24) NOT NULL,
-    `source_type` VARCHAR(24) NOT NULL,
-    `source_no` VARCHAR(96) NOT NULL,
-    `action` VARCHAR(32) NOT NULL,
-    `delta_minor` BIGINT NOT NULL,
-    `balance_minor` BIGINT NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_tenant_id_user_id_bucket_source_type_source_no_action (tenant_id,user_id,bucket,source_type,source_no,action),
-    FOREIGN KEY (tenant_id,user_id) REFERENCES `distribution_account` (tenant_id,user_id),
-    CHECK (balance_minor >= 0)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='佣金账户分桶流水';
 
 CREATE TABLE `distribution_withdraw_account` (
     id BIGINT NOT NULL AUTO_INCREMENT,

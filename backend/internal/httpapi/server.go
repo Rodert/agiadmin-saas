@@ -161,6 +161,8 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		code, msg = 502, "upstream_unreachable"
 	case errors.Is(err, billing.ErrConflict), errors.Is(err, tenant.ErrAssigned), errors.Is(err, admin.ErrSelf):
 		code, msg = 409, "conflict"
+	case errors.Is(err, billing.ErrRateLimited):
+		code, msg = 429, "too_many_requests"
 	case errors.Is(err, billing.ErrInsufficientBalance):
 		code, msg = 409, "insufficient_points"
 	case errors.Is(err, modelhub.ErrInput), errors.Is(err, tenant.ErrInvalidDomain):

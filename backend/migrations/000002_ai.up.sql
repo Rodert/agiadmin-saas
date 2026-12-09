@@ -25,18 +25,6 @@ CREATE TABLE `tenant_app` (
     FOREIGN KEY (app_code) REFERENCES `app` (app_code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='租户应用开通';
 
-CREATE TABLE `app_config` (
-    id BIGINT NOT NULL AUTO_INCREMENT,
-    `tenant_id` BIGINT NOT NULL,
-    `app_code` VARCHAR(64) NOT NULL,
-    `revision` INT NOT NULL DEFAULT 1,
-    `config_json` JSON NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_tenant_id_app_code (tenant_id,app_code),
-    FOREIGN KEY (tenant_id,app_code) REFERENCES `tenant_app` (tenant_id,app_code)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='租户应用配置';
-
 -- 渠道 = 一家上游账号（协议 provider_type + 地址 endpoint + Key secret_ref），
 -- 一家渠道挂多个模型规格；应用归属在规格上，不在渠道上。
 CREATE TABLE `channel` (

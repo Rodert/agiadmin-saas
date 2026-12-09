@@ -101,44 +101,37 @@ CREATE TABLE content_access_log (
  PRIMARY KEY(id), KEY idx_tenant_created(tenant_id,created_at), FOREIGN KEY(tenant_id) REFERENCES tenant(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
 
-CREATE TABLE payment_outbox (
- id BIGINT NOT NULL AUTO_INCREMENT, tenant_id BIGINT NOT NULL, event_key VARCHAR(160) NOT NULL,
- event_type VARCHAR(48) NOT NULL, payload JSON NOT NULL, status VARCHAR(16) NOT NULL DEFAULT 'pending',
- attempts INT NOT NULL DEFAULT 0, max_attempts INT NOT NULL DEFAULT 8,
- next_run_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), last_error VARCHAR(512) NOT NULL DEFAULT '',
- created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
- PRIMARY KEY(id), UNIQUE KEY uq_event_key(event_key), KEY idx_status_next(status,next_run_at),
- FOREIGN KEY(tenant_id) REFERENCES tenant(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
-
-CREATE TABLE job_attempt (
- id BIGINT NOT NULL AUTO_INCREMENT, job_id BIGINT NOT NULL, attempt_no INT NOT NULL,
- status VARCHAR(24) NOT NULL, error VARCHAR(512) NOT NULL DEFAULT '',
- started_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), finished_at DATETIME(6) NULL,
- PRIMARY KEY(id), UNIQUE KEY uq_job_attempt(job_id,attempt_no), FOREIGN KEY(job_id) REFERENCES ai_task_job(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
-
 -- Freeze non-core generic admin; keep RBAC/audit/config/monitor.
 DELETE rm FROM sys_role_menu rm JOIN sys_menu m ON m.id=rm.menu_id
 WHERE m.menu_key IN ('departments','posts','dicts','notices','jobs','codegen','departments-write','posts-write','dicts-write','notices-write','jobs-write');
 DELETE FROM sys_menu WHERE menu_key IN ('departments','posts','dicts','notices','jobs','codegen','departments-write','posts-write','dicts-write','notices-write','jobs-write');
 
+-- Business pages carry their own permission keys: domains, alerts and
+-- tenant-storage (platform only), redemption-codes and call-logs are
+-- granted independently of commerce.
 INSERT INTO sys_menu (scope_type,scope_id,menu_key,name,route_path,permission,sort,visible) VALUES
  ('platform',0,'commerce','商业运营','/platform/commerce','commerce',22,1),
  ('tenant',0,'commerce','商业运营','/tenant/commerce','commerce',23,1),
- ('platform',0,'redemption-codes','兑换码管理','/platform/redemption-codes','commerce',24,1),
- ('tenant',0,'redemption-codes','兑换码管理','/tenant/redemption-codes','commerce',25,1)
+ ('platform',0,'domains','域名管理','/platform/domains','domains',23,1),
+ ('platform',0,'redemption-codes','兑换码管理','/platform/redemption-codes','redemption-codes',24,1),
+ ('tenant',0,'redemption-codes','兑换码管理','/tenant/redemption-codes','redemption-codes',25,1),
+ ('platform',0,'tenant-storage','租户存储','/platform/tenant-storage','tenant-storage',25,1),
+ ('platform',0,'call-logs','调用明细','/platform/call-logs','call-logs',65,1),
+ ('tenant',0,'call-logs','调用明细','/tenant/call-logs','call-logs',65,1),
+ ('platform',0,'alerts','告警监控','/platform/alerts','alerts',66,1)
 ON DUPLICATE KEY UPDATE name=VALUES(name),route_path=VALUES(route_path),permission=VALUES(permission),sort=VALUES(sort),visible=1;
 INSERT IGNORE INTO sys_menu (scope_type,scope_id,parent_id,menu_key,name,route_path,icon,permission,menu_type,sort,visible,status)
 SELECT 'tenant',t.id,NULL,m.menu_key,m.name,m.route_path,m.icon,m.permission,m.menu_type,m.sort,m.visible,m.status
-FROM tenant t JOIN sys_menu m ON m.scope_type='tenant' AND m.scope_id=0 AND m.menu_key IN ('commerce','redemption-codes');
+FROM tenant t JOIN sys_menu m ON m.scope_type='tenant' AND m.scope_id=0 AND m.menu_key IN ('commerce','redemption-codes','call-logs');
+UPDATE sys_menu SET permission=menu_key WHERE menu_key IN ('domains','redemption-codes','call-logs','alerts','tenant-storage');
 UPDATE sys_menu m
 JOIN sys_menu d ON d.scope_type=m.scope_type AND d.scope_id=m.scope_id
-  AND d.menu_key=CASE WHEN m.scope_type='platform' THEN 'dir-business' ELSE 'dir-site' END
-SET m.parent_id=d.id WHERE m.menu_key IN ('commerce','redemption-codes');
+  AND d.menu_key=CASE WHEN m.menu_key IN ('call-logs','alerts') THEN 'dir-logs'
+                      WHEN m.scope_type='platform' THEN 'dir-business' ELSE 'dir-site' END
+SET m.parent_id=d.id WHERE m.menu_key IN ('commerce','domains','redemption-codes','call-logs','alerts','tenant-storage');
 INSERT IGNORE INTO sys_role_menu (role_id,menu_id)
 SELECT r.id,m.id FROM sys_role r JOIN sys_menu m ON m.scope_type=r.scope_type AND m.scope_id=r.scope_id
-WHERE r.code='owner' AND m.menu_key IN ('commerce','redemption-codes');
+WHERE r.code='owner' AND m.menu_key IN ('commerce','domains','redemption-codes','call-logs','alerts','tenant-storage');
 
 -- Remove conflict/obsolete tables from the final schema (tenant self-collection,
 -- no percentage platform fee, no system refund, no generic org admin).

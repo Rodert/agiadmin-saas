@@ -96,57 +96,6 @@ type MenuInput struct {
 	Status     string      `json:"status"`
 }
 
-type Department struct {
-	ID       int64  `json:"id,string"`
-	ParentID *int64 `json:"parent_id,string,omitempty"`
-	Name     string `json:"name"`
-	Leader   string `json:"leader"`
-	Phone    string `json:"phone"`
-	Email    string `json:"email"`
-	Sort     int    `json:"sort"`
-	Status   string `json:"status"`
-}
-
-type DepartmentInput struct {
-	ParentID *int64 `json:"parent_id"`
-	Name     string `json:"name"`
-	Leader   string `json:"leader"`
-	Phone    string `json:"phone"`
-	Email    string `json:"email"`
-	Sort     int    `json:"sort"`
-	Status   string `json:"status"`
-}
-
-type Post struct {
-	ID     int64  `json:"id,string"`
-	Code   string `json:"code"`
-	Name   string `json:"name"`
-	Sort   int    `json:"sort"`
-	Status string `json:"status"`
-}
-
-type PostInput struct {
-	Code   string `json:"code"`
-	Name   string `json:"name"`
-	Sort   int    `json:"sort"`
-	Status string `json:"status"`
-}
-
-type DictType struct {
-	ID       int64  `json:"id,string"`
-	TypeCode string `json:"type_code"`
-	Name     string `json:"name"`
-	Remark   string `json:"remark"`
-	Status   string `json:"status"`
-}
-
-type DictTypeInput struct {
-	TypeCode string `json:"type_code"`
-	Name     string `json:"name"`
-	Remark   string `json:"remark"`
-	Status   string `json:"status"`
-}
-
 type Config struct {
 	ID        int64  `json:"id,string"`
 	Key       string `json:"config_key"`
@@ -162,48 +111,6 @@ type ConfigInput struct {
 	ValueType string `json:"value_type"`
 	Remark    string `json:"remark"`
 	Status    string `json:"status"`
-}
-
-type Notice struct {
-	ID            int64      `json:"id,string"`
-	Title         string     `json:"title"`
-	Content       string     `json:"content"`
-	NoticeType    string     `json:"notice_type"`
-	Status        string     `json:"status"`
-	PublisherType string     `json:"publisher_type"`
-	PublisherID   int64      `json:"publisher_id"`
-	PublishAt     *time.Time `json:"publish_at,omitempty"`
-}
-
-type NoticeInput struct {
-	Title      string     `json:"title"`
-	Content    string     `json:"content"`
-	NoticeType string     `json:"notice_type"`
-	Status     string     `json:"status"`
-	PublishAt  *time.Time `json:"publish_at"`
-}
-
-type Job struct {
-	ID         int64      `json:"id,string"`
-	Key        string     `json:"job_key"`
-	Name       string     `json:"name"`
-	CronExpr   string     `json:"cron_expr"`
-	Handler    string     `json:"handler"`
-	Status     string     `json:"status"`
-	LastRunAt  *time.Time `json:"last_run_at,omitempty"`
-	NextRunAt  *time.Time `json:"next_run_at,omitempty"`
-	LastStatus string     `json:"last_status"`
-	LastError  string     `json:"last_error"`
-	ConfigJSON string     `json:"config_json"`
-}
-
-type JobInput struct {
-	Key        string `json:"job_key"`
-	Name       string `json:"name"`
-	CronExpr   string `json:"cron_expr"`
-	Handler    string `json:"handler"`
-	Status     string `json:"status"`
-	ConfigJSON string `json:"config_json"`
 }
 
 type OperationLog struct {
@@ -240,12 +147,6 @@ type OnlineUser struct {
 	UserID    int64     `json:"user_id,string"`
 	Account   string    `json:"account"`
 	ExpiresAt time.Time `json:"expires_at"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-type CodegenTable struct {
-	Name      string    `json:"name"`
-	Comment   string    `json:"comment"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -314,86 +215,6 @@ WHERE old_r.scope_type='tenant' AND old_r.scope_id=0`, tenantID, tenantID).Error
 	return nil
 }
 
-func ListDepartments(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[Department], error) {
-	q := scopeQuery(db.WithContext(ctx), "sys_department", scope)
-	if search != "" {
-		q = q.Where("name LIKE ? OR leader LIKE ?", "%"+search+"%", "%"+search+"%")
-	}
-	return page[Department](q, "id,parent_id,name,leader,phone,email,sort,status", "sort,id", number)
-}
-
-func SaveDepartment(ctx context.Context, db *gorm.DB, scope Scope, id int64, in DepartmentInput) error {
-	if !scope.Valid() || strings.TrimSpace(in.Name) == "" || len(in.Name) > 120 {
-		return ErrInput
-	}
-	in.Name = strings.TrimSpace(in.Name)
-	in.Status = normalizeStatus(in.Status)
-	values := []any{in.ParentID, in.Name, strings.TrimSpace(in.Leader), strings.TrimSpace(in.Phone), strings.TrimSpace(in.Email), in.Sort, in.Status}
-	if id == 0 {
-		return db.WithContext(ctx).Exec(`INSERT INTO sys_department (scope_type,scope_id,parent_id,name,leader,phone,email,sort,status) VALUES (?,?,?,?,?,?,?,?,?)`, append([]any{scope.Type, scope.ID}, values...)...).Error
-	}
-	result := db.WithContext(ctx).Exec(`UPDATE sys_department SET parent_id=?,name=?,leader=?,phone=?,email=?,sort=?,status=? WHERE id=? AND scope_type=? AND scope_id=?`, append(values, id, scope.Type, scope.ID)...)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
-}
-
-func ListPosts(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[Post], error) {
-	q := scopeQuery(db.WithContext(ctx), "sys_post", scope)
-	if search != "" {
-		q = q.Where("code LIKE ? OR name LIKE ?", "%"+search+"%", "%"+search+"%")
-	}
-	return page[Post](q, "id,code,name,sort,status", "sort,id", number)
-}
-
-func SavePost(ctx context.Context, db *gorm.DB, scope Scope, id int64, in PostInput) error {
-	if !scope.Valid() || !codePattern.MatchString(strings.TrimSpace(in.Code)) || strings.TrimSpace(in.Name) == "" {
-		return ErrInput
-	}
-	in.Code, in.Name, in.Status = strings.TrimSpace(in.Code), strings.TrimSpace(in.Name), normalizeStatus(in.Status)
-	if id == 0 {
-		return db.WithContext(ctx).Exec(`INSERT INTO sys_post (scope_type,scope_id,code,name,sort,status) VALUES (?,?,?,?,?,?)`, scope.Type, scope.ID, in.Code, in.Name, in.Sort, in.Status).Error
-	}
-	result := db.WithContext(ctx).Exec(`UPDATE sys_post SET code=?,name=?,sort=?,status=? WHERE id=? AND scope_type=? AND scope_id=?`, in.Code, in.Name, in.Sort, in.Status, id, scope.Type, scope.ID)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
-}
-
-func ListDictTypes(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[DictType], error) {
-	q := scopeQuery(db.WithContext(ctx), "sys_dict_type", scope)
-	if search != "" {
-		q = q.Where("type_code LIKE ? OR name LIKE ?", "%"+search+"%", "%"+search+"%")
-	}
-	return page[DictType](q, "id,type_code,name,remark,status", "id DESC", number)
-}
-
-func SaveDictType(ctx context.Context, db *gorm.DB, scope Scope, id int64, in DictTypeInput) error {
-	if !scope.Valid() || !codePattern.MatchString(strings.TrimSpace(in.TypeCode)) || strings.TrimSpace(in.Name) == "" {
-		return ErrInput
-	}
-	in.TypeCode, in.Name, in.Status = strings.TrimSpace(in.TypeCode), strings.TrimSpace(in.Name), normalizeStatus(in.Status)
-	if id == 0 {
-		return db.WithContext(ctx).Exec(`INSERT INTO sys_dict_type (scope_type,scope_id,type_code,name,remark,status) VALUES (?,?,?,?,?,?)`, scope.Type, scope.ID, in.TypeCode, in.Name, strings.TrimSpace(in.Remark), in.Status).Error
-	}
-	result := db.WithContext(ctx).Exec(`UPDATE sys_dict_type SET type_code=?,name=?,remark=?,status=? WHERE id=? AND scope_type=? AND scope_id=?`, in.TypeCode, in.Name, strings.TrimSpace(in.Remark), in.Status, id, scope.Type, scope.ID)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
-}
-
 func ListConfigs(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[Config], error) {
 	q := scopeQuery(db.WithContext(ctx), "sys_config", scope)
 	if search != "" {
@@ -415,76 +236,6 @@ func SaveConfig(ctx context.Context, db *gorm.DB, scope Scope, id int64, in Conf
 		return db.WithContext(ctx).Exec(`INSERT INTO sys_config (scope_type,scope_id,config_key,config_value,value_type,remark,status) VALUES (?,?,?,?,?,?,?)`, scope.Type, scope.ID, in.Key, in.Value, in.ValueType, strings.TrimSpace(in.Remark), in.Status).Error
 	}
 	result := db.WithContext(ctx).Exec(`UPDATE sys_config SET config_key=?,config_value=?,value_type=?,remark=?,status=? WHERE id=? AND scope_type=? AND scope_id=?`, in.Key, in.Value, in.ValueType, strings.TrimSpace(in.Remark), in.Status, id, scope.Type, scope.ID)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
-}
-
-func ListNotices(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[Notice], error) {
-	q := scopeQuery(db.WithContext(ctx), "sys_notice", scope)
-	if search != "" {
-		q = q.Where("title LIKE ? OR content LIKE ?", "%"+search+"%", "%"+search+"%")
-	}
-	return page[Notice](q, "id,title,content,notice_type,status,publisher_type,publisher_id,publish_at", "id DESC", number)
-}
-
-func SaveNotice(ctx context.Context, db *gorm.DB, scope Scope, id, publisherID int64, publisherType string, in NoticeInput) error {
-	if !scope.Valid() || strings.TrimSpace(in.Title) == "" || strings.TrimSpace(in.Content) == "" {
-		return ErrInput
-	}
-	in.Title, in.Content = strings.TrimSpace(in.Title), strings.TrimSpace(in.Content)
-	if in.NoticeType == "" {
-		in.NoticeType = "notice"
-	}
-	if in.Status == "" {
-		in.Status = "draft"
-	}
-	if in.Status != "draft" && in.Status != "published" && in.Status != "disabled" {
-		return ErrInput
-	}
-	if id == 0 {
-		return db.WithContext(ctx).Exec(`INSERT INTO sys_notice (scope_type,scope_id,title,content,notice_type,status,publisher_type,publisher_id,publish_at) VALUES (?,?,?,?,?,?,?,?,?)`, scope.Type, scope.ID, in.Title, in.Content, in.NoticeType, in.Status, publisherType, publisherID, in.PublishAt).Error
-	}
-	result := db.WithContext(ctx).Exec(`UPDATE sys_notice SET title=?,content=?,notice_type=?,status=?,publish_at=?,publisher_type=?,publisher_id=? WHERE id=? AND scope_type=? AND scope_id=?`, in.Title, in.Content, in.NoticeType, in.Status, in.PublishAt, publisherType, publisherID, id, scope.Type, scope.ID)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
-}
-
-func ListJobs(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[Job], error) {
-	q := scopeQuery(db.WithContext(ctx), "sys_job", scope)
-	if search != "" {
-		q = q.Where("job_key LIKE ? OR name LIKE ?", "%"+search+"%", "%"+search+"%")
-	}
-	return page[Job](q, "id,job_key,name,cron_expr,handler,status,last_run_at,next_run_at,last_status,last_error,CAST(COALESCE(config_json,'{}') AS CHAR) AS config_json", "id DESC", number)
-}
-
-func SaveJob(ctx context.Context, db *gorm.DB, scope Scope, id int64, in JobInput) error {
-	if !scope.Valid() || !codePattern.MatchString(strings.TrimSpace(in.Key)) || strings.TrimSpace(in.Name) == "" {
-		return ErrInput
-	}
-	in.Key, in.Name, in.Handler = strings.TrimSpace(in.Key), strings.TrimSpace(in.Name), strings.TrimSpace(in.Handler)
-	if in.Status == "" {
-		in.Status = "paused"
-	}
-	if in.Status != "running" && in.Status != "paused" && in.Status != "disabled" {
-		return ErrInput
-	}
-	if in.ConfigJSON == "" {
-		in.ConfigJSON = "{}"
-	}
-	if id == 0 {
-		return db.WithContext(ctx).Exec(`INSERT INTO sys_job (scope_type,scope_id,job_key,name,cron_expr,handler,status,config_json) VALUES (?,?,?,?,?,?,?,?)`, scope.Type, scope.ID, in.Key, in.Name, strings.TrimSpace(in.CronExpr), in.Handler, in.Status, in.ConfigJSON).Error
-	}
-	result := db.WithContext(ctx).Exec(`UPDATE sys_job SET job_key=?,name=?,cron_expr=?,handler=?,status=?,config_json=? WHERE id=? AND scope_type=? AND scope_id=?`, in.Key, in.Name, strings.TrimSpace(in.CronExpr), in.Handler, in.Status, in.ConfigJSON, id, scope.Type, scope.ID)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -549,12 +300,6 @@ func RevokeOnlineSession(ctx context.Context, db *gorm.DB, scope Scope, sessionI
 		return gorm.ErrRecordNotFound
 	}
 	return nil
-}
-
-func ListCodegenTables(ctx context.Context, db *gorm.DB) ([]CodegenTable, error) {
-	var rows []CodegenTable
-	err := db.WithContext(ctx).Raw(`SELECT TABLE_NAME AS name,COALESCE(TABLE_COMMENT,'') AS comment,COALESCE(CREATE_TIME,UTC_TIMESTAMP()) AS created_at FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME`).Scan(&rows).Error
-	return rows, err
 }
 
 func Monitor(ctx context.Context, db *gorm.DB, scope Scope) (map[string]any, error) {

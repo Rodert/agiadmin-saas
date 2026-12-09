@@ -157,27 +157,35 @@ func PriceChat(price ChatPrice, usage Usage) (retail, supply float64) {
 	return ceilPoints(retail), ceilPoints(supply)
 }
 
-// EstimateChatPoints is the pre-call balance check amount. Per-request
-// pricing is exact; usage pricing estimates tokens from input size.
+// EstimateChatPoints is the pre-call reserve amount. Per-request pricing
+// is exact; usage pricing reserves conservatively (input chars counted as
+// tokens, output at the max_tokens cap) so settlement rarely exceeds the
+// freeze. Settlement is capped at the reserve.
 func EstimateChatPoints(price ChatPrice, inputChars, maxTokens int) (retail, supply float64) {
 	if price.BillingMode == BillingPerRequest {
-		return pointsValue(price.DefaultRetail), pointsValue(price.DefaultSupply)
+		return ceilPoints(pointsValue(price.DefaultRetail)), ceilPoints(pointsValue(price.DefaultSupply))
 	}
-	tokens := float64(inputChars/4 + maxTokens + 256)
-	usage := Usage{Input: tokens}
+	if maxTokens <= 0 {
+		maxTokens = 1024
+	}
+	usage := Usage{Input: float64(inputChars + 256), Output: float64(maxTokens),
+		Cache: float64(inputChars), Thinking: float64(maxTokens)}
+	// Thinking/cache only count when explicitly priced; otherwise the
+	// default-rate fallback below would double-count them.
 	if len(price.RetailPrices) > 0 {
 		retail = usagePoints(price.RetailPrices, usage)
 	} else {
-		retail = pointsValue(price.DefaultRetail) * tokens / 1000
+		retail = pointsValue(price.DefaultRetail) * (usage.Input + usage.Output) / 1000
 	}
-	if len(price.SupplyPrices) > 0 {
+	switch {
+	case len(price.SupplyPrices) > 0:
 		supply = usagePoints(price.SupplyPrices, usage)
-	} else if pointsValue(price.DefaultRetail) > 0 {
+	case pointsValue(price.DefaultRetail) > 0:
 		supply = retail * pointsValue(price.DefaultSupply) / pointsValue(price.DefaultRetail)
-	} else {
-		supply = pointsValue(price.DefaultSupply) * tokens / 1000
+	default:
+		supply = pointsValue(price.DefaultSupply) * (usage.Input + usage.Output) / 1000
 	}
-	return retail, supply
+	return ceilPoints(retail), ceilPoints(supply)
 }
 
 // PriceUsage returns (retail, supply) points for token usage under usage

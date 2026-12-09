@@ -1,6 +1,6 @@
 # agiadmin-saas
 
-多租户 AI 应用平台。后端采用 Go 模块化单体，关系数据保存在 MySQL，Redis 用于短时请求限流。[当前进度与验收清单](docs/progress.md) · [设计锁定清单](docs/design-lock-checklist.md) · [生产部署](docs/deployment.md)
+多租户 AI 应用平台。后端采用 Go 模块化单体，关系数据保存在 MySQL，Redis 用于短时请求限流。[当前进度与验收清单](docs/progress.md) · [重要业务逻辑](docs/business-logic.md) · [设计锁定清单](docs/design-lock-checklist.md) · [生产部署](docs/deployment.md)
 
 ## 项目目录
 
@@ -13,7 +13,7 @@
 | `backend/internal/task`、`backend/internal/billing`、`backend/internal/provider`、`backend/internal/worker` | 任务受理、积分预占、任务详情与历史、模型报价、Provider 接口、Worker 重试/死信、客服联系方式配置 |
 | `backend/payment` | 独立的支付包，按支付标识下单、查单、验签和登记实收 |
 | `backend/internal/system` | 平台与租户作用域的角色菜单（两级分组）、参数、审计/登录日志、在线会话和监控 |
-| `backend/internal/commerce`、`modelgate`、`assetstore` | 租户自收商业运营（订单、兑换码、分销、会员、财务调整）、厂商模型网关、资产存储与保留清理 |
+| `backend/internal/modelhub`、`modelgate` | 模型渠道聚合（上游账号、模型获取/映射导入）、多渠道调度（优先级/权重/健康冷却/故障切换）、计费模式定价；厂商协议客户端。商业运营（订单、兑换码、分销、会员、财务调整）当前在 `httpapi` 内实现，`internal/commerce` 与 `internal/assetstore` 为未接线的独立包（仅自身测试），资产转存/清理尚未运行，见[重要业务逻辑](docs/business-logic.md) |
 | `backend/internal/config`、`database` | 环境配置、MySQL 连接池和 GORM 设置 |
 | `frontend` | 平台/租户管理后台与 PC/H5 用户端，共用 Vue 工程 |
 | `miniprogram`、`mobile` | 小程序、手机端预留目录 |
@@ -25,7 +25,7 @@ HTTP 层确定租户和用户，再把这两个 ID 交给业务包。业务包�
 装好 Docker（含 Compose v2）后，克隆代码直接启动，不需要脚本、不需要先建 `.env`：
 
 ```sh
-git clone -b dev-muse https://github.com/Rodert/agiadmin-saas.git
+git clone -b main https://github.com/Rodert/agiadmin-saas.git
 cd agiadmin-saas
 docker compose up -d --build
 ```
@@ -69,10 +69,10 @@ docker compose down -v                  # 停止并清空数据，下次启动�
 
 平台后台「模型渠道」按上游账号聚合，不做账号池/多账号调度：
 
-1. 新建渠道：填编码、协议（OpenAI/Claude/Grok/DeepSeek/Gemini）、接口地址与 API Key；Key 只写不读，列表仅显示掩码，编辑时留空保持不变。可「一键测试」连通性。
+1. 新建渠道：填编码、协议（OpenAI/Claude/Grok/DeepSeek；Gemini 暂缓，未实现）、接口地址与 API Key；Key 只写不读，列表仅显示掩码，编辑时留空保持不变。可「一键测试」连通性。
 2. 「获取模型」拉取上游模型列表，勾选后批量导入。导入时逐行设置应用（对话/生图）、计费单位、供货价、零售价、优先级与权重，并支持模型映射：对外模型名（`model`，本站展示与调用名）可改，上游模型名（`upstream_model`）保留原名；列表同时显示两者。
 3. 模型定价计费模式按应用分开、不交叉：对话可选按每次（`per_request`）或按 token（`usage`，填输入/输出/缓存/思考/工具的每千 Token 供货/零售单价）；生图可选按每张（`per_image`，按实际交付张数）或按 token（`usage`，预占估算、按上游返回用量结算并封顶预占）。供货与零售同模式，计费单位由模式派生。
-4. 同一对外模型可挂多个渠道自动切换：每条导入记录是一条模型路由，优先级数值越小越优先，同优先级按权重分流，健康状态（健康/降级/异常）由多渠道调度模块维护并在列表显示；导入同名模型到另一渠道是新增路由，不提示冲突。定价（含计费模式）、能力、优先级/权重与启停在每条路由上维护（复用 specs 接口）。
+4. 同一对外模型可挂多个渠道自动切换：每条导入记录是一条模型路由，优先级数值越小越优先，同优先级按权重分流，健康状态（`healthy`/`unhealthy`/`cooldown`）由多渠道调度模块维护并在列表显示；导入同名模型到另一渠道是新增路由，不提示冲突。定价（含计费模式）、能力、优先级/权重与启停在每条路由上维护（复用 specs 接口）。
 
 平台与租户后台均有「调用明细」（日志分组内）：分页表格，可按时间、状态及可搜索下拉（租户（仅平台）/用户/API 密钥/模型/渠道账户，显示名称/账号/密钥标识，不手输 ID；选项来自 `GET /v1/admin/call-logs/options`，列表支持 `tenant_id/user_id/key_id/model/channel_id`）组合筛选，列含时间、租户、用户、API Key、模型、渠道、计费模式、用量、供货积分、零售积分、状态、耗时与请求 ID；租户后台只看本站。
 
@@ -80,13 +80,9 @@ docker compose down -v                  # 停止并清空数据，下次启动�
 
 ## 后端接口文档
 
-所有已注册的 HTTP 操作集中在一份 [OpenAPI 3.0.3 契约](backend/docs/openapi.json)。按标签可查看入口、认证、权限键、路径与查询参数、请求体、响应结构和错误码。设计口径见[设计锁定清单](docs/design-lock-checklist.md)，表结构见[数据库设计](docs/database.md)；旧设计评审稿已废弃。
+所有已注册的 HTTP 操作集中在一份 [OpenAPI 3.0.3 契约](backend/docs/openapi.json)，含入口作用域、认证、权限键、路径与查询参数、请求体与错误码；部分响应结构为通用对象（行数据以实际返回字段为准）。设计口径见[设计锁定清单](docs/design-lock-checklist.md)与[重要业务逻辑](docs/business-logic.md)，表结构见[数据库设计](docs/database.md)；旧设计评审稿已废弃。
 
-在仓库根目录启动独立的 Swagger UI 文档服务，浏览器打开 `http://localhost:8081`。可用 `DOCS_PORT` 调整端口。页面用于浏览契约，示例请求可用自己的 HTTP 客户端发送到开发 API。
-
-```sh
-docker compose --profile docs up -d api-docs
-```
+仓库未内置 Swagger UI 文档服务（compose 无 `api-docs` 服务）；可用任意 OpenAPI 查看工具打开 `backend/docs/openapi.json`，示例请求用自己的 HTTP 客户端发送到开发 API（宿主机端口 10011）。
 
 平台管理员在平台 Host 使用 Basic 认证。租户必须绑定域名（平台二级域名或已验自有域名）后才能对外提供服务，本地 `localhost` 调试豁免；平台域名下的 `/t/{租户ID}` 仅作本地/运维入口。租户管理员使用本站 Basic 凭据，普通用户使用本站登录返回的 Bearer Token。下面两个请求可核对本机入口。
 
@@ -110,8 +106,9 @@ go run github.com/getkin/kin-openapi/cmd/validate@v0.133.0 docs/openapi.json
 | --- | --- |
 | `payment.Alipay{}` | 支付宝电脑网站支付、CNY、网关地址、应用 ID、卖家 ID、应用私钥和支付宝公钥 |
 | `payment.EasyPay{}` | 易支付 MD5 协议、网关根地址、商户号、签名密钥。支付宝、微信及自定义方式分别填写网关的 `upstream_type`。按商户约定填写交易币种和小数位数 |
+| `payment.WeChat{}` | 微信支付 APIv3。商户号、应用 ID、APIv3 密钥（凭据 `Secret`）、商户私钥（凭据 `PrivateKey`，可带证书序列号前缀）、平台公钥（凭据 `ProviderPublicKey`） |
 
-`ListMethods` 返回本站可用标识。调用方按业务订单生成幂等请求键，调用 `CreatePayment` 取支付单号和收银台 URL。查询用 `GetPayment`。回调入口把 GET 查询或 POST 表单单独解析后传给 `HandleNotify`，处理成功时应答 `success`。充值和会员等模块通过 `OnPaid` 接收实收，按业务订单去重。处理失败可调用 `RetryDelivery` 从实收表重试。支付包的测试可用 `go test ./payment` 运行，数据库集成测试使用下文的独立测试库。
+`ListMethods` 返回本站可用标识。调用方按业务订单生成幂等请求键，调用 `CreatePayment` 取支付单号和收银台 URL。查询用 `GetPayment`。回调入口把 GET 查询或 POST 表单单独解析后传给 `HandleNotify`，处理成功时应答 `success`。充值和会员等模块通过 `OnPaid` 接收实收，按业务订单去重。处理失败可调用 `RetryDelivery` 从实收表重试（当前无定时查单补偿/重试调度接线，需人工触发，见[重要业务逻辑](docs/business-logic.md)）。支付包的测试可用 `go test ./payment` 运行，数据库集成测试使用下文的独立测试库。
 
 管理端商业运营页已可配置商户与支付方式，充值、会员、兑换码与分销履约已接入；真实商户下单、回调与查单需在部署环境联调。系统不提供退款功能，退款由客服线下处理并登记财务调整账。
 
