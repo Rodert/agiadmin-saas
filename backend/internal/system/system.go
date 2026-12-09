@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"regexp"
 
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -94,23 +93,6 @@ type MenuInput struct {
 	Sort       int         `json:"sort"`
 	Visible    *bool       `json:"visible"`
 	Status     string      `json:"status"`
-}
-
-type Config struct {
-	ID        int64  `json:"id,string"`
-	Key       string `json:"config_key"`
-	Value     string `json:"config_value"`
-	ValueType string `json:"value_type"`
-	Remark    string `json:"remark"`
-	Status    string `json:"status"`
-}
-
-type ConfigInput struct {
-	Key       string `json:"config_key"`
-	Value     string `json:"config_value"`
-	ValueType string `json:"value_type"`
-	Remark    string `json:"remark"`
-	Status    string `json:"status"`
 }
 
 type OperationLog struct {
@@ -211,36 +193,6 @@ JOIN sys_role nr ON nr.scope_type='tenant' AND nr.scope_id=? AND nr.code=old_r.c
 JOIN sys_menu nm ON nm.scope_type='tenant' AND nm.scope_id=? AND nm.menu_key=old_m.menu_key
 WHERE old_r.scope_type='tenant' AND old_r.scope_id=0`, tenantID, tenantID).Error; err != nil {
 		return err
-	}
-	return nil
-}
-
-func ListConfigs(ctx context.Context, db *gorm.DB, scope Scope, search string, number int) (Page[Config], error) {
-	q := scopeQuery(db.WithContext(ctx), "sys_config", scope)
-	if search != "" {
-		q = q.Where("config_key LIKE ? OR remark LIKE ?", "%"+search+"%", "%"+search+"%")
-	}
-	return page[Config](q, "id,config_key,config_value,value_type,remark,status", "id DESC", number)
-}
-
-func SaveConfig(ctx context.Context, db *gorm.DB, scope Scope, id int64, in ConfigInput) error {
-	if !scope.Valid() || strings.TrimSpace(in.Key) == "" || len(in.Key) > 160 {
-		return ErrInput
-	}
-	in.Key = strings.TrimSpace(in.Key)
-	if in.ValueType == "" {
-		in.ValueType = "string"
-	}
-	in.Status = normalizeStatus(in.Status)
-	if id == 0 {
-		return db.WithContext(ctx).Exec(`INSERT INTO sys_config (scope_type,scope_id,config_key,config_value,value_type,remark,status) VALUES (?,?,?,?,?,?,?)`, scope.Type, scope.ID, in.Key, in.Value, in.ValueType, strings.TrimSpace(in.Remark), in.Status).Error
-	}
-	result := db.WithContext(ctx).Exec(`UPDATE sys_config SET config_key=?,config_value=?,value_type=?,remark=?,status=? WHERE id=? AND scope_type=? AND scope_id=?`, in.Key, in.Value, in.ValueType, strings.TrimSpace(in.Remark), in.Status, id, scope.Type, scope.ID)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return gorm.ErrRecordNotFound
 	}
 	return nil
 }

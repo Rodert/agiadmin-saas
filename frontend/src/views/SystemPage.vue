@@ -25,10 +25,6 @@ const definitions = {
       ['parent_id', '上级菜单', 'parent'], ['menu_type', '类型', 'select', ['directory', 'menu', 'button']], ['sort', '排序', 'number'], ['visible', '显示', 'select', ['true', 'false']], ['status', '状态', 'select', ['active', 'disabled']],
     ],
   },
-  configs: {
-    resource: 'system/configs', title: '参数设置', columns: [{ prop: 'config_key', label: '参数键', width: 180 }, { prop: 'config_value', label: '参数值' }, { prop: 'value_type', label: '类型', width: 100 }, { prop: 'remark', label: '说明' }, { prop: 'statusLabel', label: '状态', width: 80 }],
-    fields: [['config_key', '参数键'], ['config_value', '参数值', 'textarea'], ['value_type', '类型', 'select', ['string', 'number', 'boolean', 'json']], ['remark', '说明'], ['status', '状态', 'select', ['active', 'disabled']]],
-  },
   'operation-logs': {
     resource: 'system/operation-logs', title: '操作日志', readonly: true, columns: [{ prop: 'account', label: '账号', width: 120 }, { prop: 'module', label: '模块', width: 140 }, { prop: 'method', label: '方法', width: 80 }, { prop: 'path', label: '路径' }, { prop: 'status_code', label: '状态', width: 70 }, { prop: 'duration_ms', label: '耗时(ms)', width: 90 }, { prop: 'created_at', label: '时间', width: 180 }],
   },

@@ -48,7 +48,7 @@ const router = createRouter({
     { path: sitePrefix + '/:scope(platform|tenant)/image-prices', component: PriceList },
     { path: sitePrefix + '/tenant/image-settings', component: ImageSettings },
     { path: sitePrefix + '/:scope(platform|tenant)/refund-contact', component: RefundContact },
-    { path: sitePrefix + '/:scope(platform|tenant)/:module(roles|menus|configs|operation-logs|login-logs|online-users|monitor)', component: SystemPage, props: route => ({ scope: route.params.scope, module: route.params.module }) },
+    { path: sitePrefix + '/:scope(platform|tenant)/:module(roles|menus|operation-logs|login-logs|online-users|monitor)', component: SystemPage, props: route => ({ scope: route.params.scope, module: route.params.module }) },
     { path: '/:pathMatch(.*)*', component: { render: () => null } },
   ],
 })

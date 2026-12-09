@@ -429,8 +429,8 @@ func parseDecimal(s string) float64 { var v float64; fmt.Sscanf(s, "%f", &v); re
 
 func (s *server) recordCommission(tx *gorm.DB, receipt payment.PaidReceipt, buyerID, amountMinor int64) error {
 	var cfg struct {
-		Enabled                          bool
-		Level1Bps, Level2Bps, SettleDays int
+		Enabled                                         bool
+		Level1Bps, Level2Bps, SettleDays, ChannelFeeBps int
 	}
 	if err := tx.Table("distribution_config").Where("tenant_id=?", receipt.TenantID).Take(&cfg).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -471,10 +471,8 @@ func (s *server) recordCommission(tx *gorm.DB, receipt payment.PaidReceipt, buye
 			return err
 		}
 	}
-	// Channel fee is recorded in the overall bill; rate from sys_config, default 0.
-	var feeBps int64
-	_ = tx.Raw(`SELECT CAST(config_value AS UNSIGNED) FROM sys_config WHERE scope_type='tenant' AND scope_id=? AND config_key='channel_fee_bps'`, receipt.TenantID).Scan(&feeBps).Error
-	fee := (amountMinor*feeBps + 5000) / 10000 // half-up
+	// Channel fee is recorded in the overall bill; rate from distribution_config.
+	fee := (amountMinor*int64(cfg.ChannelFeeBps) + 5000) / 10000 // half-up
 	return tx.Exec(`INSERT INTO tenant_settlement_entry (tenant_id,currency,source_type,source_no,action,gross_minor,fee_minor,commission_minor,net_minor) VALUES (?,'CNY',?,?,'collect',?,?,?,?) ON DUPLICATE KEY UPDATE gross_minor=VALUES(gross_minor),fee_minor=VALUES(fee_minor),commission_minor=VALUES(commission_minor),net_minor=VALUES(net_minor)`, receipt.TenantID, receipt.OrderType, receipt.OrderNo, amountMinor, fee, totalCommission, amountMinor-fee-totalCommission).Error
 }
 

@@ -470,15 +470,16 @@ func (s *server) saveDistribution(w http.ResponseWriter, r *http.Request, scopeI
 		Level2Bps        int   `json:"level2_bps"`
 		SettleDays       int   `json:"settle_days"`
 		MinWithdrawMinor int64 `json:"min_withdraw_minor"`
+		ChannelFeeBps    int   `json:"channel_fee_bps"`
 	}
 	if !s.decode(w, r, &in) {
 		return
 	}
-	if scopeID == 0 || in.Level1Bps < 0 || in.Level2Bps < 0 || in.Level1Bps+in.Level2Bps > 10000 || in.SettleDays < 0 || in.MinWithdrawMinor < 0 {
+	if scopeID == 0 || in.Level1Bps < 0 || in.Level2Bps < 0 || in.Level1Bps+in.Level2Bps > 10000 || in.SettleDays < 0 || in.MinWithdrawMinor < 0 || in.ChannelFeeBps < 0 || in.ChannelFeeBps > 10000 {
 		s.fail(w, r, billing.ErrInput)
 		return
 	}
-	err := s.db.WithContext(r.Context()).Exec(`INSERT INTO distribution_config (tenant_id,enabled,max_level,level1_bps,level2_bps,settle_days,min_withdraw_minor) VALUES (?,?,2,?,?,?,?) ON DUPLICATE KEY UPDATE enabled=VALUES(enabled),level1_bps=VALUES(level1_bps),level2_bps=VALUES(level2_bps),settle_days=VALUES(settle_days),min_withdraw_minor=VALUES(min_withdraw_minor)`, scopeID, in.Enabled, in.Level1Bps, in.Level2Bps, in.SettleDays, in.MinWithdrawMinor).Error
+	err := s.db.WithContext(r.Context()).Exec(`INSERT INTO distribution_config (tenant_id,enabled,max_level,level1_bps,level2_bps,settle_days,min_withdraw_minor,channel_fee_bps) VALUES (?,?,2,?,?,?,?,?) ON DUPLICATE KEY UPDATE enabled=VALUES(enabled),level1_bps=VALUES(level1_bps),level2_bps=VALUES(level2_bps),settle_days=VALUES(settle_days),min_withdraw_minor=VALUES(min_withdraw_minor),channel_fee_bps=VALUES(channel_fee_bps)`, scopeID, in.Enabled, in.Level1Bps, in.Level2Bps, in.SettleDays, in.MinWithdrawMinor, in.ChannelFeeBps).Error
 	if err != nil {
 		s.fail(w, r, err)
 		return

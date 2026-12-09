@@ -32,7 +32,6 @@ JOIN (
     UNION ALL SELECT 'departments' AS parent_key, 'departments-write' AS action_key, '维护部门' AS label
     UNION ALL SELECT 'posts' AS parent_key, 'posts-write' AS action_key, '维护岗位' AS label
     UNION ALL SELECT 'dicts' AS parent_key, 'dicts-write' AS action_key, '维护字典' AS label
-    UNION ALL SELECT 'configs' AS parent_key, 'configs-write' AS action_key, '修改参数' AS label
     UNION ALL SELECT 'notices' AS parent_key, 'notices-write' AS action_key, '维护公告' AS label
     UNION ALL SELECT 'jobs' AS parent_key, 'jobs-write' AS action_key, '维护任务定义' AS label
 ) a ON a.parent_key=p.menu_key
@@ -45,5 +44,5 @@ INSERT IGNORE INTO sys_role_menu (role_id,menu_id)
 SELECT r.id,m.id FROM sys_role r
 JOIN sys_menu m ON m.scope_type=r.scope_type AND m.scope_id=r.scope_id
 WHERE r.code='owner' AND m.menu_type='button' AND m.permission IN (
-    'admins-assign', 'admins-status', 'tenants-create', 'tenants-status', 'tenants-image-grant', 'users-create', 'users-status', 'points-adjust', 'online-users-revoke', 'roles-write', 'menus-write', 'channels-write', 'image-prices-write', 'image-settings-write', 'refund-contact-write', 'site-settings-write', 'departments-write', 'posts-write', 'dicts-write', 'configs-write', 'notices-write', 'jobs-write'
+    'admins-assign', 'admins-status', 'tenants-create', 'tenants-status', 'tenants-image-grant', 'users-create', 'users-status', 'points-adjust', 'online-users-revoke', 'roles-write', 'menus-write', 'channels-write', 'image-prices-write', 'image-settings-write', 'refund-contact-write', 'site-settings-write', 'departments-write', 'posts-write', 'dicts-write', 'notices-write', 'jobs-write'
 );

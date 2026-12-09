@@ -72,9 +72,6 @@ func (s *server) systemManagement(mux routeRegistrar, platform bool, protect adm
 	list("menus", "menus", func(r *http.Request, sc system.Scope, q string, page int) (any, error) {
 		return system.ListMenus(r.Context(), s.db, sc, q, page)
 	})
-	list("configs", "configs", func(r *http.Request, sc system.Scope, q string, page int) (any, error) {
-		return system.ListConfigs(r.Context(), s.db, sc, q, page)
-	})
 	list("operation-logs", "operation-logs", func(r *http.Request, sc system.Scope, q string, page int) (any, error) {
 		return system.ListOperationLogs(r.Context(), s.db, sc, q, page)
 	})
@@ -147,34 +144,6 @@ func (s *server) systemManagement(mux routeRegistrar, platform bool, protect adm
 			return
 		}
 		if err := system.SaveMenu(r.Context(), s.db, scope(r), id, in); err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-
-	mux.HandleFunc("POST /v1/admin/system/configs", protect("configs-write", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
-		var in system.ConfigInput
-		if !s.decode(w, r, &in) {
-			return
-		}
-		if err := system.SaveConfig(r.Context(), s.db, scope(r), 0, in); err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	mux.HandleFunc("PUT /v1/admin/system/configs/{id}", protect("configs-write", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
-		id, err := parseSystemID(r)
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		var in system.ConfigInput
-		if !s.decode(w, r, &in) {
-			return
-		}
-		if err := system.SaveConfig(r.Context(), s.db, scope(r), id, in); err != nil {
 			s.fail(w, r, err)
 			return
 		}

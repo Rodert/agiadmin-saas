@@ -137,23 +137,6 @@ CREATE TABLE `sys_dict_data` (
     CHECK (status IN ('active','disabled'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='字典数据';
 
-CREATE TABLE `sys_config` (
-    id BIGINT NOT NULL AUTO_INCREMENT,
-    `scope_type` VARCHAR(16) NOT NULL,
-    `scope_id` BIGINT NOT NULL DEFAULT 0,
-    `config_key` VARCHAR(160) NOT NULL,
-    `config_value` TEXT NOT NULL,
-    `value_type` VARCHAR(24) NOT NULL DEFAULT 'string',
-    `remark` VARCHAR(255) NOT NULL DEFAULT '',
-    `status` VARCHAR(16) NOT NULL DEFAULT 'active',
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-    PRIMARY KEY (id),
-    UNIQUE KEY uq_sys_config_scope_key (scope_type,scope_id,config_key),
-    CHECK ((scope_type='platform' AND scope_id=0) OR (scope_type='tenant' AND scope_id>0)),
-    CHECK (status IN ('active','disabled'))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='系统参数';
-
 CREATE TABLE `sys_notice` (
     id BIGINT NOT NULL AUTO_INCREMENT,
     `scope_type` VARCHAR(16) NOT NULL,
@@ -255,7 +238,6 @@ VALUES
     ('platform',0,'departments','部门管理','/platform/departments','departments',80,1),
     ('platform',0,'posts','岗位管理','/platform/posts','posts',90,1),
     ('platform',0,'dicts','字典管理','/platform/dicts','dicts',100,1),
-    ('platform',0,'configs','参数设置','/platform/configs','configs',51,1),
     ('platform',0,'notices','通知公告','/platform/notices','notices',120,1),
     ('platform',0,'operation-logs','操作日志','/platform/operation-logs','operation-logs',61,1),
     ('platform',0,'login-logs','登录日志','/platform/login-logs','login-logs',62,1),
@@ -276,7 +258,6 @@ VALUES
     ('tenant',0,'departments','部门管理','/tenant/departments','departments',90,1),
     ('tenant',0,'posts','岗位管理','/tenant/posts','posts',100,1),
     ('tenant',0,'dicts','字典管理','/tenant/dicts','dicts',110,1),
-    ('tenant',0,'configs','参数设置','/tenant/configs','configs',51,1),
     ('tenant',0,'notices','通知公告','/tenant/notices','notices',130,1),
     ('tenant',0,'operation-logs','操作日志','/tenant/operation-logs','operation-logs',61,1),
     ('tenant',0,'login-logs','登录日志','/tenant/login-logs','login-logs',62,1),
@@ -309,7 +290,6 @@ JOIN (
     UNION ALL SELECT 'platform','admins','dir-access'
     UNION ALL SELECT 'platform','roles','dir-access'
     UNION ALL SELECT 'platform','menus','dir-access'
-    UNION ALL SELECT 'platform','configs','dir-settings'
     UNION ALL SELECT 'platform','refund-contact','dir-settings'
     UNION ALL SELECT 'platform','operation-logs','dir-logs'
     UNION ALL SELECT 'platform','login-logs','dir-logs'
@@ -322,7 +302,6 @@ JOIN (
     UNION ALL SELECT 'tenant','admins','dir-access'
     UNION ALL SELECT 'tenant','roles','dir-access'
     UNION ALL SELECT 'tenant','menus','dir-access'
-    UNION ALL SELECT 'tenant','configs','dir-settings'
     UNION ALL SELECT 'tenant','refund-contact','dir-settings'
     UNION ALL SELECT 'tenant','operation-logs','dir-logs'
     UNION ALL SELECT 'tenant','login-logs','dir-logs'

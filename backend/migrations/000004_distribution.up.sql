@@ -8,13 +8,14 @@ CREATE TABLE `distribution_config` (
     `level1_bps` INT NOT NULL DEFAULT 1000,
     `level2_bps` INT NOT NULL DEFAULT 500,
     `settle_days` INT NOT NULL DEFAULT 15,
+    `channel_fee_bps` INT NOT NULL DEFAULT 0,
     `min_withdraw_minor` BIGINT NOT NULL DEFAULT 10000,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     UNIQUE KEY uq_tenant_id (tenant_id),
     FOREIGN KEY (tenant_id) REFERENCES `tenant` (id),
     CHECK (max_level BETWEEN 1 AND 2 AND settle_days >= 0 AND min_withdraw_minor >= 0),
-    CHECK (level1_bps >= 0 AND level2_bps >= 0 AND level1_bps + level2_bps <= 10000)
+    CHECK (level1_bps >= 0 AND level2_bps >= 0 AND level1_bps + level2_bps <= 10000 AND channel_fee_bps BETWEEN 0 AND 10000)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='租户分销设置';
 
 CREATE TABLE `distribution_relation` (

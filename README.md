@@ -12,7 +12,7 @@
 | `backend/internal/tenant`、`identity`、`app` | 租户归属与开站、终端用户会话、应用授权与会员准入 |
 | `backend/internal/task`、`backend/internal/billing`、`backend/internal/provider`、`backend/internal/worker` | 任务受理、积分预占、任务详情与历史、模型报价、Provider 接口、Worker 重试/死信、客服联系方式配置 |
 | `backend/payment` | 独立的支付包，按支付标识下单、查单、验签和登记实收 |
-| `backend/internal/system` | 平台与租户作用域的角色菜单（两级分组）、参数、审计/登录日志、在线会话和监控 |
+| `backend/internal/system` | 平台与租户作用域的角色菜单（两级分组）、审计/登录日志、在线会话和监控 |
 | `backend/internal/modelhub`、`modelgate` | 模型渠道聚合（上游账号、模型获取/映射导入）、多渠道调度（优先级/权重/健康冷却/故障切换）、计费模式定价；厂商协议客户端。商业运营（订单、兑换码、分销、会员、财务调整）当前在 `httpapi` 内实现，`internal/commerce` 与 `internal/assetstore` 为未接线的独立包（仅自身测试），资产转存/清理尚未运行，见[重要业务逻辑](docs/business-logic.md) |
 | `backend/internal/config`、`database` | 环境配置、MySQL 连接池和 GORM 设置 |
 | `frontend` | 平台/租户管理后台与 PC/H5 用户端，共用 Vue 工程 |
