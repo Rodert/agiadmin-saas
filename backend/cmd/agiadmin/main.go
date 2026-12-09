@@ -218,7 +218,7 @@ func seedDemo(ctx context.Context, db *gorm.DB) error {
 		 VALUES ('dev-demo-image','演示生图渠道','demo','https://example.invalid','demo')
 		 ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)`,
 		`INSERT INTO channel_spec (channel_id,app_code,spec_code,public_model,upstream_model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity,billing_mode)
-		 VALUES (LAST_INSERT_ID(),'image','standard','演示生图模型','演示生图模型','call',1,'points',3,5,1,'per_request')
+		 VALUES (LAST_INSERT_ID(),'image','standard','演示生图模型','演示生图模型','call',1,'points',3,5,1,'per_image')
 		 ON DUPLICATE KEY UPDATE id=id`,
 		`INSERT INTO channel (code,name,provider_type,endpoint,secret_ref)
 		 VALUES ('dev-demo-chat','演示对话渠道','openai','https://example.invalid','demo')

@@ -91,8 +91,8 @@ CREATE TABLE `channel_spec` (
     CHECK (cost >= 0 AND default_supply >= 0 AND default_retail >= 0 AND max_quantity > 0),
     CHECK (status IN ('active','disabled') AND weight > 0 AND priority >= 0 AND consecutive_failures >= 0),
     CHECK (health_status IN ('healthy','unhealthy','cooldown')),
-    CHECK (billing_mode IN ('usage','per_request'))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='模型规格：对外名/上游名映射、单位和价格；billing_mode usage=按量(price_json零售/supply_price_json供货，输入/输出/缓存/思考/工具每1k单价)，per_request=按次(default_supply/default_retail每次积分)，生图按张';
+    CHECK ((app_code='chat' AND billing_mode IN ('usage','per_request')) OR (app_code='image' AND billing_mode IN ('per_image','usage')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='模型规格：对外名/上游名映射、单位和价格；billing_mode usage=按量(price_json零售/supply_price_json供货，输入/输出/缓存/思考/工具每1k单价)，per_request=对话按次、per_image=生图按每张(default_supply/default_retail固定积分)；对话与生图计费模式不交叉';
 
 CREATE TABLE `price_rule` (
     id BIGINT NOT NULL AUTO_INCREMENT,

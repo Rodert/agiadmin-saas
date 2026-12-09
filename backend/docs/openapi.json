@@ -5890,7 +5890,7 @@
     "/v1/admin/channels/{id}/import-models": {
       "post": {
         "summary": "POST /v1/admin/channels/{id}/import-models",
-        "description": "批量导入模型 {models:[{model(对外),upstream_model?,app_code?,meter_unit?,billing_mode?,default_supply,default_retail,price_json?,supply_price_json?,priority?,weight?,...}]}。同模型可挂多渠道调度，不冲突；同渠道重导入更新。返回 {items,count}。",
+        "description": "批量导入模型 {models:[{model(对外),upstream_model?,app_code?,billing_mode?(对话 per_request|usage, 生图 per_image|usage),default_supply,default_retail,price_json?,supply_price_json?,priority?,weight?,...}]}。同模型可挂多渠道调度，不冲突；同渠道重导入更新。返回 {items,count}。",
         "responses": {
           "200": {
             "description": "OK"
@@ -6809,8 +6809,10 @@
             "type": "string",
             "enum": [
               "usage",
-              "per_request"
-            ]
+              "per_request",
+              "per_image"
+            ],
+            "description": "对话: per_request|usage; 生图: per_image|usage, 不交叉"
           },
           "price_json": {
             "type": "string"
@@ -6901,8 +6903,10 @@
             "type": "string",
             "enum": [
               "usage",
-              "per_request"
-            ]
+              "per_request",
+              "per_image"
+            ],
+            "description": "对话: per_request|usage; 生图: per_image|usage, 不交叉"
           },
           "price_json": {
             "type": "object",

@@ -52,7 +52,7 @@ func TestImageSubmissionReservesBothBalancesAndIsIdempotent(t *testing.T) {
 		return id
 	}
 	channelID := insert("INSERT INTO channel (code,provider_type,endpoint,secret_ref) VALUES (?,'test','local','test')", "submit-"+tag)
-	specID := insert("INSERT INTO channel_spec (channel_id,app_code,spec_code,public_model,upstream_model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity,billing_mode) VALUES (?,'image','one','test-model','test-model','generation',2,'points',3,5,4,'per_request')", channelID)
+	specID := insert("INSERT INTO channel_spec (channel_id,app_code,spec_code,public_model,upstream_model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity,billing_mode) VALUES (?,'image','one','test-model','test-model','generation',2,'points',3,5,4,'per_image')", channelID)
 	user, err := identity.Register(ctx, db, site.ID, "buyer@test.com", "integration-pass")
 	must(t, err)
 	_, err = pool.Exec(`INSERT INTO user_membership (tenant_id,user_id,plan_id,source_type,source_no,starts_at)

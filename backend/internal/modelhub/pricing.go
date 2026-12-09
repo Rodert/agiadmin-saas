@@ -7,14 +7,36 @@ import (
 	"strings"
 )
 
-// Chat billing modes, set by the platform admin per model spec. Supply and
-// retail always share the same mode. Image generation stays per-image and
-// does not use this pricing. This module is independent of scheduling: it
-// only turns a spec's price configuration plus upstream usage into points.
+// Billing modes, set by the platform admin per model spec. Supply and
+// retail always share the same mode. Chat models use usage or per_request;
+// image models use per_image or usage — the two sets never cross. This
+// module is independent of scheduling: it only turns a spec's price
+// configuration plus upstream usage into points.
 const (
 	BillingUsage      = "usage"       // per-token: input/output/cache/thinking/tool unit prices
-	BillingPerRequest = "per_request" // flat points per request
+	BillingPerRequest = "per_request" // chat only: flat points per request
+	BillingPerImage   = "per_image"   // image only: flat points per delivered image
 )
+
+// ValidBillingMode reports whether mode may be used for appCode.
+func ValidBillingMode(appCode, mode string) bool {
+	switch appCode {
+	case "chat":
+		return mode == BillingUsage || mode == BillingPerRequest
+	case "image":
+		return mode == BillingPerImage || mode == BillingUsage
+	}
+	return false
+}
+
+// MeterUnitFor derives the meter unit from the billing mode; it is never
+// configured separately, so the two cannot cross.
+func MeterUnitFor(mode string) string {
+	if mode == BillingUsage {
+		return "1k_tokens"
+	}
+	return "call"
+}
 
 // Usage is the token breakdown reported by the upstream.
 type Usage struct {
@@ -43,7 +65,7 @@ func UsageFromMap(raw map[string]any) Usage {
 	return Usage{
 		Input:    num("prompt_tokens", "input_tokens"),
 		Output:   num("completion_tokens", "output_tokens"),
-		Cache:    num("cache_read_input_tokens", "cached_tokens"),
+		Cache:    num("cache_read_input_tokens", "cached_tokens", "cache_read_tokens", "cache_write_tokens"),
 		Thinking: num("reasoning_tokens", "thinking_tokens"),
 		Tool:     num("tool_tokens"),
 	}
@@ -71,7 +93,7 @@ func ParseChatPrice(billingMode, defaultSupply, defaultRetail, priceJSON, supply
 		}
 		return prices
 	}
-	if billingMode != BillingPerRequest {
+	if billingMode != BillingPerRequest && billingMode != BillingPerImage {
 		billingMode = BillingUsage
 	}
 	return ChatPrice{
@@ -156,4 +178,37 @@ func EstimateChatPoints(price ChatPrice, inputChars, maxTokens int) (retail, sup
 		supply = pointsValue(price.DefaultSupply) * tokens / 1000
 	}
 	return retail, supply
+}
+
+// PriceUsage returns (retail, supply) points for token usage under usage
+// pricing (chat or image). It is PriceChat restricted to usage mode.
+func PriceUsage(price ChatPrice, usage Usage) (retail, supply float64) {
+	price.BillingMode = BillingUsage
+	return PriceChat(price, usage)
+}
+
+// EstimateImageUsagePoints is the pre-call reserve for an image model in
+// usage mode: prompt tokens plus a per-image output allowance, priced as
+// input-equivalent tokens. Settlement caps the actual charge at the
+// reserve, and a missing upstream usage report settles at the reserve
+// scaled by delivered/requested images.
+func EstimateImageUsagePoints(price ChatPrice, promptChars, count int) (retail, supply float64) {
+	if count < 1 {
+		count = 1
+	}
+	tokens := float64(promptChars/4 + 8192*count)
+	usage := Usage{Input: tokens}
+	if len(price.RetailPrices) > 0 {
+		retail = usagePoints(price.RetailPrices, usage)
+	} else {
+		retail = pointsValue(price.DefaultRetail) * tokens / 1000
+	}
+	if len(price.SupplyPrices) > 0 {
+		supply = usagePoints(price.SupplyPrices, usage)
+	} else if pointsValue(price.DefaultRetail) > 0 {
+		supply = retail * pointsValue(price.DefaultSupply) / pointsValue(price.DefaultRetail)
+	} else {
+		supply = pointsValue(price.DefaultSupply) * tokens / 1000
+	}
+	return ceilPoints(retail), ceilPoints(supply)
 }

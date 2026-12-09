@@ -32,8 +32,8 @@ const statuses = [
 ]
 const statusLabel = (status) => statuses.find(s => s.value === status)?.label
   || ({ success: '成功', error: '失败', pending: '进行中' })[status] || status || '—'
-const billingLabel = (row) => ({ usage: '按用量', per_request: '按次', per_image: '按张', image: '按张' })[row.billing_mode]
-  || (row.app_code === 'image' ? '按张' : row.billing_mode || '—')
+const billingLabel = (row) => ({ usage: '按 token', per_request: '按每次', per_image: '按每张', image: '按每张' })[row.billing_mode]
+  || (row.app_code === 'image' ? '按每张' : row.billing_mode || '—')
 const tenantLabel = (row) => row.tenant_name ? `${row.tenant_name}${row.tenant_sn ? '（' + row.tenant_sn + '）' : ''}` : (row.tenant_sn || row.tenant_id || '—')
 const userLabel = (row) => row.user_account || row.user_name || row.user || row.user_id || '—'
 const keyLabel = (row) => row.api_key_name || row.key_name || row.key_hint || row.api_key_hint || '—'

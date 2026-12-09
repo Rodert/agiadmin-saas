@@ -280,14 +280,6 @@ func (in *SpecInput) normalize() error {
 		in.AppCode = "chat"
 	}
 	in.Capability = in.AppCode
-	in.MeterUnit = strings.TrimSpace(in.MeterUnit)
-	if in.MeterUnit == "" {
-		if in.AppCode == "image" {
-			in.MeterUnit = "call"
-		} else {
-			in.MeterUnit = "1k_tokens"
-		}
-	}
 	if in.Cost == "" {
 		in.Cost = in.DefaultSupply
 	}
@@ -320,10 +312,19 @@ func (in *SpecInput) normalize() error {
 		in.Weight = &weight
 	}
 	in.BillingMode = strings.TrimSpace(in.BillingMode)
-	if in.AppCode == "image" {
-		in.BillingMode = BillingPerRequest // image generation is per-image
-	} else if in.BillingMode == "" {
-		in.BillingMode = BillingUsage
+	if in.BillingMode == "" {
+		if in.AppCode == "image" {
+			in.BillingMode = BillingPerImage
+		} else {
+			in.BillingMode = BillingUsage
+		}
+	}
+	// Meter unit is derived from the billing mode, never configured
+	// separately; token unit prices only exist in usage mode.
+	in.MeterUnit = MeterUnitFor(in.BillingMode)
+	if in.BillingMode != BillingUsage {
+		in.PriceJSON = json.RawMessage(`{}`)
+		in.SupplyPriceJSON = json.RawMessage(`{}`)
 	}
 	in.Status = strings.TrimSpace(in.Status)
 	if in.Status == "" {
@@ -344,7 +345,7 @@ func (in *SpecInput) normalize() error {
 		in.MaxQuantity <= 0 || in.MaxQuantity > 10000 ||
 		*in.Priority < 0 || *in.Priority > 100000 || *in.Weight <= 0 || *in.Weight > 100000 ||
 		(in.Status != "active" && in.Status != "disabled") ||
-		(in.BillingMode != BillingUsage && in.BillingMode != BillingPerRequest) ||
+		!ValidBillingMode(in.AppCode, in.BillingMode) ||
 		(len(in.PriceJSON) > 0 && !json.Valid(in.PriceJSON)) ||
 		(len(in.SupplyPriceJSON) > 0 && !json.Valid(in.SupplyPriceJSON)) {
 		return ErrInput

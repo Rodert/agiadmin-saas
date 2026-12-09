@@ -65,7 +65,7 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 	var specID int64
 	if err := db.Exec(`INSERT INTO channel_spec
  (channel_id,app_code,spec_code,public_model,upstream_model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity,billing_mode)
- VALUES (?,'image','test','demo-model','demo-model','call',1,'points',3,5,1,'per_request')`, channelRow.ID).Error; err != nil {
+ VALUES (?,'image','test','demo-model','demo-model','call',1,'points',3,5,1,'per_image')`, channelRow.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Table("channel_spec").Select("id").Where("channel_id=? AND spec_code='test'", channelRow.ID).Scan(&specID).Error; err != nil {

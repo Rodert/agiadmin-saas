@@ -47,6 +47,7 @@ type Submission struct {
 	Model          string `json:"model"`
 	RequestedCount int    `json:"requested_count"`
 	RetailPoints   string `json:"retail_points"`
+	BillingMode    string `json:"billing_mode"`
 	Created        bool   `json:"created"`
 }
 
@@ -165,8 +166,16 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 			}
 			return err
 		}
+		// per_image reserves the flat per-image price; usage reserves a
+		// token estimate and settles on the upstream-reported usage.
 		supplyTotal := multiplyPoints(q.Supply, in.RequestedCount)
 		retailTotal := multiplyPoints(q.Retail, in.RequestedCount)
+		if q.BillingMode == modelhub.BillingUsage {
+			pricing := modelhub.ParseChatPrice(q.BillingMode, q.Supply, q.Retail, q.PriceJSON, q.SupplyPriceJSON)
+			retailEst, supplyEst := modelhub.EstimateImageUsagePoints(pricing, len(in.Prompt), in.RequestedCount)
+			supplyTotal = formatPoints(supplyEst)
+			retailTotal = formatPoints(retailEst)
+		}
 		if comparePoints(tenantRow.AvailablePoints, supplyTotal) < 0 || comparePoints(userRow.AvailablePoints, retailTotal) < 0 {
 			return ErrInsufficient
 		}
@@ -177,6 +186,7 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 		priceSnapshot, err := json.Marshal(map[string]any{
 			"spec_id": q.SpecID, "channel_id": q.ChannelID, "spec_code": q.SpecCode,
 			"model": q.PublicModel, "upstream_model": q.UpstreamModel, "meter_unit": q.MeterUnit, "cost": q.Cost, "supply": q.Supply, "retail": q.Retail,
+			"billing_mode": q.BillingMode, "price_json": q.PriceJSON, "supply_price_json": q.SupplyPriceJSON,
 			"requested_count": in.RequestedCount,
 		})
 		if err != nil {
@@ -209,8 +219,8 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 		if err := tx.Exec(`INSERT INTO consumption_log
  (consume_no,tenant_id,user_id,task_id,call_key,channel_id,spec_id,app_code,public_model,upstream_model,
   billing_mode,request_id,route_attempts,quantity,upstream_request_no,price_snapshot,tenant_reserved,user_reserved)
- VALUES (?,?,?,?,?,?,?,?,?,?,'per_request',?,?,?,?,?,?,?)`, consumeNo, in.TenantID, in.UserID, taskID, "image", q.ChannelID, q.SpecID,
-			"image", q.PublicModel, q.UpstreamModel, consumeNo, attemptsJSON, in.RequestedCount, upstreamRequestNo, priceSnapshot, supplyTotal, retailTotal).Error; err != nil {
+ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, consumeNo, in.TenantID, in.UserID, taskID, "image", q.ChannelID, q.SpecID,
+			"image", q.PublicModel, q.UpstreamModel, q.BillingMode, consumeNo, attemptsJSON, in.RequestedCount, upstreamRequestNo, priceSnapshot, supplyTotal, retailTotal).Error; err != nil {
 			return err
 		}
 		var consumptionID int64
@@ -327,8 +337,7 @@ func loadSubmission(ctx context.Context, db *gorm.DB, tenantID, userID, taskID i
 	if result.TaskNo == "" {
 		return Submission{}, gorm.ErrRecordNotFound
 	}
-	// price_snapshot retail is per image; the submission reports the total.
-	result.RetailPoints = multiplyPoints(result.RetailPoints, result.RequestedCount)
+	// user_reserved is already the total reserve for the submission.
 	return result, nil
 }
 
@@ -370,4 +379,8 @@ func equalBytes(a, b []byte) bool { return len(a) == len(b) && string(a) == stri
 
 func multiplyPoints(value string, count int) string {
 	return new(big.Rat).Mul(parsePoints(value), big.NewRat(int64(count), 1)).FloatString(0)
+}
+
+func formatPoints(value float64) string {
+	return new(big.Rat).SetFloat64(value).FloatString(0)
 }

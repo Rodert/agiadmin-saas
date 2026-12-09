@@ -27,19 +27,24 @@ type Runner struct {
 }
 
 type call struct {
-	SupplyPerImage string
-	RetailPerImage string
-	ProviderType   string
-	RequestID      string
-	Endpoint       string
-	SecretRef      string
-	Model          string // upstream model name
-	PublicModel    string
-	SpecID         int64
-	TriedSpecIDs   []int64
-	Prompt         string
-	Params         []byte
-	Count          int
+	SupplyPerImage  string
+	RetailPerImage  string
+	BillingMode     string
+	PriceJSON       string
+	SupplyPriceJSON string
+	TenantReserved  string
+	UserReserved    string
+	ProviderType    string
+	RequestID       string
+	Endpoint        string
+	SecretRef       string
+	Model           string // upstream model name
+	PublicModel     string
+	SpecID          int64
+	TriedSpecIDs    []int64
+	Prompt          string
+	Params          []byte
+	Count           int
 }
 
 type payload struct {
@@ -150,10 +155,11 @@ func (r Runner) ProcessOnce(ctx context.Context) (bool, error) {
 	for _, output := range result.Outputs {
 		outputs = append(outputs, task.Output{Key: output.Key, URL: output.URL})
 	}
+	tenantActual, userActual := imageActuals(request, result.Usage, len(result.Outputs))
 	err = task.CompleteWithResults(ctx, r.DB, job.ID, job.LeaseToken, billing.FinalizeInput{
 		Success:      true,
-		TenantActual: multiplyDecimal(request.SupplyPerImage, len(result.Outputs)),
-		UserActual:   multiplyDecimal(request.RetailPerImage, len(result.Outputs)),
+		TenantActual: tenantActual,
+		UserActual:   userActual,
 		Usage:        result.Usage,
 		Quantity:     len(result.Outputs),
 	}, outputs)
@@ -170,13 +176,18 @@ func (r Runner) ProcessOnce(ctx context.Context) (bool, error) {
 func (r Runner) loadCall(ctx context.Context, job task.Job) (call, error) {
 	var data payload
 	var raw struct {
-		RequestID      string `gorm:"column:upstream_request_no"`
-		Model          string
-		SupplyPerImage string
-		RetailPerImage string
-		Payload        []byte
+		RequestID       string `gorm:"column:upstream_request_no"`
+		Model           string
+		SupplyPerImage  string
+		RetailPerImage  string
+		BillingMode     string
+		PriceJSON       string
+		SupplyPriceJSON string
+		TenantReserved  string
+		UserReserved    string
+		Payload         []byte
 	}
-	if err := r.DB.WithContext(ctx).Raw(`SELECT c.upstream_request_no,JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.model')) AS model,JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.supply')) AS supply_per_image,JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.retail')) AS retail_per_image,j.payload
+	if err := r.DB.WithContext(ctx).Raw(`SELECT c.upstream_request_no,JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.model')) AS model,JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.supply')) AS supply_per_image,JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.retail')) AS retail_per_image,c.billing_mode,COALESCE(JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.price_json')),'{}') AS price_json,COALESCE(JSON_UNQUOTE(JSON_EXTRACT(c.price_snapshot,'$.supply_price_json')),'{}') AS supply_price_json,c.tenant_reserved,c.user_reserved,j.payload
 FROM ai_task_job j
 JOIN consumption_log c ON c.tenant_id=j.tenant_id AND c.task_id=j.task_id AND c.id=j.consumption_id
 WHERE j.id=?`, job.ID).Scan(&raw).Error; err != nil {
@@ -204,6 +215,8 @@ WHERE j.id=?`, job.ID).Scan(&raw).Error; err != nil {
 	}
 	return call{
 		SupplyPerImage: raw.SupplyPerImage, RetailPerImage: raw.RetailPerImage,
+		BillingMode: raw.BillingMode, PriceJSON: raw.PriceJSON, SupplyPriceJSON: raw.SupplyPriceJSON,
+		TenantReserved: raw.TenantReserved, UserReserved: raw.UserReserved,
 		ProviderType: data.ProviderType,
 		RequestID:    raw.RequestID,
 		Endpoint:     data.Endpoint,
@@ -295,4 +308,43 @@ func multiplyDecimal(value string, count int) string {
 	var v float64
 	fmt.Sscanf(value, "%f", &v)
 	return fmt.Sprintf("%.0f", v*float64(count))
+}
+
+// imageActuals settles an image call: per_image charges the flat price per
+// delivered image; usage charges the upstream-reported token usage, capped
+// at the reserve. A missing usage report settles at the reserve scaled by
+// delivered/requested images.
+func imageActuals(request call, usageRaw json.RawMessage, delivered int) (tenant, user string) {
+	if request.BillingMode != modelhub.BillingUsage {
+		return multiplyDecimal(request.SupplyPerImage, delivered),
+			multiplyDecimal(request.RetailPerImage, delivered)
+	}
+	var usageMap map[string]any
+	_ = json.Unmarshal(usageRaw, &usageMap)
+	usage := modelhub.UsageFromMap(usageMap)
+	if usage.Total() == 0 {
+		if request.Count > 0 && delivered < request.Count {
+			return scalePoints(request.TenantReserved, delivered, request.Count),
+				scalePoints(request.UserReserved, delivered, request.Count)
+		}
+		return request.TenantReserved, request.UserReserved
+	}
+	pricing := modelhub.ParseChatPrice(modelhub.BillingUsage, request.SupplyPerImage, request.RetailPerImage, request.PriceJSON, request.SupplyPriceJSON)
+	retail, supply := modelhub.PriceUsage(pricing, usage)
+	return capPoints(supply, request.TenantReserved), capPoints(retail, request.UserReserved)
+}
+
+func capPoints(value float64, reserved string) string {
+	var capValue float64
+	fmt.Sscanf(reserved, "%f", &capValue)
+	if value > capValue {
+		value = capValue
+	}
+	return fmt.Sprintf("%.0f", value)
+}
+
+func scalePoints(reserved string, delivered, requested int) string {
+	var value float64
+	fmt.Sscanf(reserved, "%f", &value)
+	return fmt.Sprintf("%.0f", value*float64(delivered)/float64(requested))
 }
