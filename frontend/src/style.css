@@ -53,3 +53,8 @@ form .el-input { --el-input-height: 40px; }
 .pagination span { margin-right: auto; }
 form select { height: 40px; border: 1px solid #c8d4cf; border-radius: 4px; background: #fff; padding: 0 10px; }
 .el-table .cell > a { margin-right: 8px; }
+.field-select { width: 100%; height: 40px; border: 1px solid #c8d4cf; border-radius: 4px; background: #fff; padding: 0 10px; font: inherit; color: inherit; }
+.tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; line-height: 1.6; background: #eef6f2; color: #12644e; white-space: nowrap; }
+.tag-pending { background: #fdf3e0; color: #9a6206; }
+.tag-unbound, .tag-disabled { background: #f3f4f4; color: #586b65; }
+.tag-danger { background: #fbeae9; color: #a12f29; }

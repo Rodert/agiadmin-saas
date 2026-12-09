@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
 import CrudTable from '../components/CrudTable.vue'
-import { can, management, session } from '../admin'
+import { can, domainStatusLabel, management, session } from '../admin'
 
 const props = defineProps({ kind: { type: String, required: true }, scope: String })
 const isTenant = props.kind === 'tenants'
@@ -10,7 +10,7 @@ const isAdmin = props.kind === 'admins'
 const noun = isTenant ? '租户' : isAdmin ? '管理员' : '用户'
 const columns = [
   { prop: 'id', label: 'ID', width: 65 },
-  ...(isTenant ? [{ prop: 'name', label: '租户名称', width: 140 }, { prop: 'sn', label: '租户编码' }, { prop: 'grantLabel', label: '生图授权' }]
+  ...(isTenant ? [{ prop: 'name', label: '租户名称', width: 140 }, { prop: 'sn', label: '租户编码' }, { prop: 'domainLabel', label: '域名状态' }, { prop: 'primary_host', label: '主域名' }, { prop: 'grantLabel', label: '生图授权' }]
     : [{ prop: 'account', label: '账号', width: 140 }]),
   ...(isAdmin ? [{ prop: 'roleLabel', label: '角色' }] : []),
   ...(props.kind === 'users' ? [{ prop: 'available_points', label: '可用积分' }, { prop: 'frozen_points', label: '冻结积分' }] : []),
@@ -45,7 +45,8 @@ async function load() {
     total.value = data.total
     rows.value = data.items.map(row => ({
       ...row, state: row.status === 'active' ? '启用' : '已停用',
-      grantLabel: row.image_granted ? '已授权' : '未授权', roleLabel: roles.value.find(role => role.code === row.role)?.name || row.role,
+      grantLabel: row.image_granted ? '已授权' : '未授权',
+      domainLabel: domainStatusLabel(row.domain_status) || '—', primary_host: row.primary_host || '—', roleLabel: roles.value.find(role => role.code === row.role)?.name || row.role,
     }))
   } catch (e) { error.value = e.message }
   finally { busy.value = false }
@@ -67,6 +68,14 @@ function open(action, row = null) {
   draft.value = { account: isTenant ? 'owner' : '', password: '', ...(isTenant ? { name: '', sn: '' } : {}), ...(isAdmin ? { role: row?.role || defaultRole } : {}) }
   formError.value = notice.value = ''
 }
+function randomSn() {
+  const letters = 'abcdefghijklmnopqrstuvwxyz'
+  const chars = letters + '0123456789'
+  const bytes = new Uint32Array(10)
+  crypto.getRandomValues(bytes)
+  draft.value.sn = letters[bytes[0] % letters.length] + Array.from(bytes.slice(1), b => chars[b % chars.length]).join('')
+  formError.value = ''
+}
 async function save() {
   saving.value = true
   formError.value = ''
@@ -85,7 +94,10 @@ async function save() {
     notice.value = verb.value + '成功。'
     modal.value = ''
     await load()
-  } catch (e) { formError.value = e.message }
+  } catch (e) {
+    formError.value = isTenant && modal.value === 'create' && (e.status === 409 || /sn|tenant|duplicate|exists/.test(e.code || ''))
+      ? '租户编码已存在，请更换编码或点击「随机生成」。' : e.message
+  }
   finally { saving.value = false }
 }
 onMounted(async () => { await loadRoles(); await load() })
@@ -100,10 +112,11 @@ onMounted(async () => { await loadRoles(); await load() })
     <p v-if="notice" role="status" class="success">{{ notice }}</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-else-if="busy" role="status">正在加载…</p>
-    <CrudTable v-else :rows="rows" :columns="columns" row-key="id" :actions-width="isTenant || isAdmin ? 210 : 85" :empty-text="search ? '没有匹配的记录' : '暂无' + noun">
+    <CrudTable v-else :rows="rows" :columns="columns" row-key="id" :actions-width="isTenant ? 270 : isAdmin ? 210 : 85" :empty-text="search ? '没有匹配的记录' : '暂无' + noun">
       <template #actions="{row}">
         <template v-if="isTenant && row.status === 'active'">
           <a :href="'/t/' + row.id + '/tenant'" target="_blank" rel="noopener">入口</a>
+          <RouterLink :to="'/platform/domains?tenant=' + row.id">域名{{ row.domain_status === 'pending' ? '（待绑定）' : row.domain_status === 'unbound' ? '（未绑定）' : '' }}</RouterLink>
           <ElButton v-if="can('tenants-image-grant')" link @click="open('grant', row)">{{ row.image_granted ? '收回授权' : '开通生图' }}</ElButton>
         </template>
         <ElButton v-if="isAdmin && can('admins-assign') && row.account !== session.account" link @click="open('role', row)">分配角色</ElButton>
@@ -121,7 +134,8 @@ onMounted(async () => { await loadRoles(); await load() })
       <template v-if="modal === 'create'">
         <template v-if="isTenant">
           <label for="site-name">租户名称</label><ElInput id="site-name" v-model="draft.name" required maxlength="120" />
-          <label for="site-sn">租户编码</label><ElInput id="site-sn" v-model="draft.sn" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" placeholder="小写字母、数字或连字符" />
+          <label for="site-sn">租户编码</label>
+          <span class="sn-row"><ElInput id="site-sn" v-model="draft.sn" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" placeholder="可手填：小写字母、数字或连字符" /><ElButton @click="randomSn">随机生成</ElButton></span>
         </template>
         <label for="new-account">{{ isTenant ? '站主账号' : '账号' }}</label><ElInput id="new-account" v-model="draft.account" required maxlength="100" autocomplete="off" />
         <label for="new-password">初始密码</label><ElInput id="new-password" v-model="draft.password" type="password" required minlength="8" maxlength="72" autocomplete="new-password" />
@@ -136,3 +150,8 @@ onMounted(async () => { await loadRoles(); await load() })
     </form>
   </ElDialog>
 </template>
+
+<style scoped>
+.sn-row { display: flex; gap: 10px; }
+.sn-row .el-input { flex: 1; }
+</style>

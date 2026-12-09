@@ -7,6 +7,7 @@ import (
 	"agiadmin/backend/internal/config"
 	"agiadmin/backend/internal/database"
 	"agiadmin/backend/internal/identity"
+	"agiadmin/backend/internal/modelhub"
 	"agiadmin/backend/internal/provider"
 	"agiadmin/backend/internal/task"
 	"agiadmin/backend/internal/tenant"
@@ -52,8 +53,8 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 	if err := app.EnableImage(ctx, db, site.SN); err != nil {
 		t.Fatal(err)
 	}
-	channel := db.Exec(`INSERT INTO channel (code,app_code,provider_type,endpoint,secret_ref)
- VALUES (?,'image','demo','demo://local','')`, "worker-"+tag)
+	channel := db.Exec(`INSERT INTO channel (code,provider_type,endpoint,secret_ref)
+ VALUES (?,'demo','demo://local','')`, "worker-"+tag)
 	if channel.Error != nil {
 		t.Fatal(channel.Error)
 	}
@@ -63,8 +64,8 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 	}
 	var specID int64
 	if err := db.Exec(`INSERT INTO channel_spec
- (channel_id,spec_code,model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity)
- VALUES (?,'test','demo-model','call',1,'points',3,5,1)`, channelRow.ID).Error; err != nil {
+ (channel_id,app_code,spec_code,public_model,upstream_model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity,billing_mode)
+ VALUES (?,'image','test','demo-model','demo-model','call',1,'points',3,5,1,'per_request')`, channelRow.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Table("channel_spec").Select("id").Where("channel_id=? AND spec_code='test'", channelRow.ID).Scan(&specID).Error; err != nil {
@@ -92,10 +93,10 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Edit the catalogue after acceptance. Only subsequently submitted tasks use it.
-	if _, err := provider.SaveSpec(ctx, db, channelRow.ID, specID, provider.SpecInput{SpecCode: "test", Model: "next-model", MeterUnit: "call", Cost: "1", CostUnit: "points", DefaultSupply: "2", DefaultRetail: "4", MaxQuantity: 1, Status: "active"}); err != nil {
+	if _, err := modelhub.SaveSpec(ctx, db, channelRow.ID, specID, modelhub.SpecInput{SpecCode: "test", AppCode: "image", Model: "next-model", MeterUnit: "call", Cost: "1", CostUnit: "points", DefaultSupply: "2", DefaultRetail: "4", MaxQuantity: 1, Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.SaveChannel(ctx, db, channelRow.ID, provider.ChannelInput{Code: "worker-" + tag, AppCode: "image", ProviderType: "next-provider", Endpoint: "demo://next", SecretRef: "next-key", Status: "active"}); err != nil {
+	if _, err := modelhub.SaveChannel(ctx, db, channelRow.ID, modelhub.ChannelInput{Code: "worker-" + tag, ProviderType: "next-provider", Endpoint: "demo://next", SecretRef: "next-key", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	oldProvider := &recordingProvider{kind: "demo"}

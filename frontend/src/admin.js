@@ -13,6 +13,41 @@ const messages = {
   429: '操作过于频繁，请稍后再试。',
 }
 
+// Backend error codes -> readable Chinese. Callers may add context
+// (e.g. tenant creation maps a 409 to "租户编码已存在").
+const codeMessages = {
+  password_unchanged: '新密码不能与当前密码相同。',
+  must_change_password: '首次登录必须先修改初始密码。',
+  tenant_sn_exists: '租户编码已存在，请更换编码或点击「随机生成」。',
+  sn_exists: '租户编码已存在，请更换编码或点击「随机生成」。',
+  tenant_exists: '租户已存在，请更换编码或点击「随机生成」。',
+  domain_exists: '该域名已被绑定，请换一个域名。',
+  domain_already_bound: '该域名已被绑定，请换一个域名。',
+  domain_not_verified: '域名尚未验证通过，请先按 TXT 记录完成验证。',
+  domain_verification_failed: 'TXT 验证未通过，请确认 DNS 记录已生效后重试。',
+  domain_not_bound: '该租户尚未绑定域名，请先在域名管理中绑定。',
+  txt_not_found: '未查到 TXT 验证记录，请确认 DNS 已生效后重试。',
+  txt_mismatch: 'TXT 验证记录不匹配，请核对记录名与记录值。',
+  channel_exists: '渠道编码已存在，请更换编码。',
+  model_exists: '模型已存在，请勿重复导入。',
+  upstream_error: '上游渠道请求失败，请检查地址、协议与 API Key。',
+  upstream_unavailable: '上游渠道暂时不可用，请稍后重试。',
+  invalid_api_key: 'API Key 无效，请检查渠道密钥。',
+}
+
+function readableError(status, data) {
+  const code = typeof data?.error === 'string' ? data.error : ''
+  if (codeMessages[code]) return codeMessages[code]
+  // A Chinese message from the backend is already readable.
+  const message = typeof data?.message === 'string' ? data.message : ''
+  if (/[一-鿿]/.test(message)) return message
+  if (/[一-鿿]/.test(code)) return code
+  if (/(^|_)(sn|tenant).*(exist|duplicate|conflict|taken)/.test(code)) return codeMessages.tenant_sn_exists
+  if (/domain.*(exist|duplicate|conflict|taken|bound)/.test(code)) return codeMessages.domain_exists
+  if (/duplicate|already_exists|conflict/.test(code)) return messages[409]
+  return messages[status] || '服务暂时不可用，请重试。'
+}
+
 export function signOut() {
   authorization = ''
   session.value = null
@@ -34,8 +69,9 @@ async function request(path, { method = 'GET', body, auth = authorization } = {}
   if (!response.ok) {
     if (response.status === 401 && auth === authorization) signOut()
     const data = await response.json().catch(() => ({}))
-    const error = new Error(data.error === 'password_unchanged' ? '新密码不能与当前密码相同。' : messages[response.status] || '服务暂时不可用，请重试。')
+    const error = new Error(readableError(response.status, data))
     error.code = data.error
+    error.status = response.status
     throw error
   }
   if (response.status !== 204) return response.json()
@@ -82,3 +118,19 @@ export const loadPrices = () => request('admin/image-prices')
 export const savePrice = (id, values) => request('admin/image-prices/' + id, { method: 'PUT', body: values })
 
 export const management = (path, method = 'GET', body) => request('admin/' + path, { method, body })
+
+// List endpoints return either a bare array or a { items, total } page.
+export const asList = (data) => Array.isArray(data) ? data : (data?.items || data?.models || data?.data || [])
+
+// All tenants for selectors: page through the tenant list (20 per page).
+export async function loadAllTenants() {
+  const tenants = []
+  for (let page = 1; ; page++) {
+    const data = await management('tenants?page=' + page)
+    const items = asList(data)
+    tenants.push(...items)
+    if (!items.length || tenants.length >= (data?.total ?? tenants.length)) return tenants
+  }
+}
+
+export const domainStatusLabel = (status) => ({ active: '已绑定', pending: '待绑定', unbound: '未绑定' })[status] || ''

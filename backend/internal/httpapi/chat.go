@@ -1,16 +1,15 @@
 package httpapi
 
 import (
-	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
-	"time"
 
 	"agiadmin/backend/internal/billing"
+	"agiadmin/backend/internal/modelhub"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -31,6 +30,8 @@ type chatInput struct {
 
 // chatCompletions serves OpenAI/Grok/DeepSeek-style and Claude-style entry
 // points. A model may only be called through its own vendor protocol.
+// Routing, failover and pricing live in the model hub; this handler owns
+// auth, balance checks, charging the ledger once, and the call detail row.
 func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	user, key, err := s.currentOrAPIKeyScope(r, "chat")
 	if err != nil {
@@ -48,12 +49,7 @@ func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		reply(w, 404, map[string]string{"error": "model_not_found_for_protocol"})
 		return
 	}
-	var spec struct {
-		ID, ChannelID                                                        int64
-		Vendor, Endpoint, SecretRef, PriceJSON, DefaultSupply, DefaultRetail string
-	}
-	err = s.db.WithContext(r.Context()).Table("channel_spec s").Select("s.id,s.channel_id,c.vendor,c.endpoint,c.secret_ref,COALESCE(s.price_json,'{}') AS price_json,s.default_supply,s.default_retail").
-		Joins("JOIN channel c ON c.id=s.channel_id").Where("s.model=? AND s.capability='chat' AND s.status='active' AND c.status='active' AND c.vendor=?", in.Model, vendor).Take(&spec).Error
+	pricing, _, err := modelhub.PricingFor(r.Context(), s.db, in.Model, vendor)
 	if err != nil {
 		reply(w, 404, map[string]string{"error": "model_not_found_for_protocol"})
 		return
@@ -62,68 +58,54 @@ func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	var tenantPts, userPts string
 	s.db.WithContext(r.Context()).Raw(`SELECT available_points FROM tenant WHERE id=?`, user.TenantID).Scan(&tenantPts)
 	s.db.WithContext(r.Context()).Raw(`SELECT available_points FROM user WHERE tenant_id=? AND id=?`, user.TenantID, user.ID).Scan(&userPts)
-	estimate := estimateChatPoints(spec.DefaultRetail, in)
-	supplyEstimate := estimateChatPoints(spec.DefaultSupply, in)
+	chars := 0
+	for _, message := range in.Messages {
+		chars += len(fmt.Sprint(message.Content))
+	}
+	estimate, supplyEstimate := modelhub.EstimateChatPoints(pricing, chars, in.MaxTokens)
 	if parseDecimal(tenantPts) < supplyEstimate || parseDecimal(userPts) < estimate {
 		reply(w, 409, map[string]string{"error": "insufficient_points"})
 		return
 	}
-	if spec.SecretRef == "demo" {
-		text := "演示对话回复"
-		usage := map[string]any{"prompt_tokens": float64(10), "completion_tokens": float64(5), "total_tokens": float64(15)}
-		retail, supply := priceUsage(spec.PriceJSON, spec.DefaultRetail, spec.DefaultSupply, usage)
-		if err := s.chargeChat(r, user.TenantID, user.ID, spec.ID, spec.ChannelID, in.Model, retail, supply, usage); err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		s.consumeAPIKeyQuota(r, key, retail)
-		convID := s.recordConversation(r, user.TenantID, user.ID, in, text, usage)
-		if in.Stream {
-			writeChatStream(w, in.Model, text)
-			return
-		}
-		reply(w, 200, map[string]any{"id": randNo("chat"), "object": "chat.completion", "model": in.Model, "conversation_id": convID, "choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": text}, "finish_reason": "stop"}}, "usage": usage, "points_charged": retail})
-		return
+	messages := make([]modelhub.ChatMessage, 0, len(in.Messages))
+	for _, message := range in.Messages {
+		messages = append(messages, modelhub.ChatMessage{Role: message.Role, Content: message.Content})
 	}
-	secret := os.Getenv(spec.SecretRef)
-	if secret == "" {
-		reply(w, 503, map[string]string{"error": "model_channel_not_configured"})
-		return
-	}
-	upstreamBody, url, headers := buildUpstream(vendor, spec.Endpoint, secret, in)
-	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(upstreamBody))
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	req.Header.Set("User-Agent", "agiadmin-saas/1.0")
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 120 * time.Second}
-	resp, err := client.Do(req)
+	result, err := modelhub.ExecuteChat(r.Context(), s.db, modelhub.ChatRequest{
+		PublicModel: in.Model, Vendor: vendor, Messages: messages,
+		System: in.System, MaxTokens: in.MaxTokens, Temperature: in.Temperature,
+	})
 	if err != nil {
-		reply(w, 502, map[string]string{"error": "upstream_unavailable"})
+		s.recordFailedChat(r, user.TenantID, user.ID, key.ID, in.Model, result)
+		switch {
+		case errors.Is(err, modelhub.ErrModelNotFound):
+			reply(w, 404, map[string]string{"error": "model_not_found_for_protocol"})
+		case errors.Is(err, modelhub.ErrChannelNotConfigured):
+			reply(w, 503, map[string]string{"error": "model_channel_not_configured"})
+		default:
+			var upstreamErr *modelhub.UpstreamError
+			if errors.As(err, &upstreamErr) {
+				reply(w, 502, map[string]any{"error": "upstream_error", "status": upstreamErr.Status})
+			} else {
+				reply(w, 502, map[string]string{"error": "upstream_unavailable"})
+			}
+		}
 		return
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode >= 400 {
-		reply(w, 502, map[string]any{"error": "upstream_error", "status": resp.StatusCode})
-		return
-	}
-	text, usage := parseUpstream(vendor, raw)
-	retail, supply := priceUsage(spec.PriceJSON, spec.DefaultRetail, spec.DefaultSupply, usage)
-	if err := s.chargeChat(r, user.TenantID, user.ID, spec.ID, spec.ChannelID, in.Model, retail, supply, usage); err != nil {
+	retail, supply := modelhub.PriceChat(result.Pricing, result.Usage)
+	if err := s.chargeChat(r, user.TenantID, user.ID, key.ID, in.Model, result, retail, supply); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.consumeAPIKeyQuota(r, key, retail)
-	convID := s.recordConversation(r, user.TenantID, user.ID, in, text, usage)
+	convID := s.recordConversation(r, user.TenantID, user.ID, in, result.Text, result.UsageRaw)
 	if in.Stream {
-		writeChatStream(w, in.Model, text)
+		writeChatStream(w, in.Model, result.Text)
 		return
 	}
 	reply(w, 200, map[string]any{"id": randNo("chat"), "object": "chat.completion", "model": in.Model, "conversation_id": convID,
-		"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": text}, "finish_reason": "stop"}},
-		"usage":   usage, "points_charged": retail})
+		"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": result.Text}, "finish_reason": "stop"}},
+		"usage":   result.UsageRaw, "points_charged": retail})
 }
 
 // protocolAllows keeps each vendor on its own protocol entry point:
@@ -191,96 +173,10 @@ func vendorForPath(path, model string) string {
 		return "openai"
 	}
 }
-func buildUpstream(vendor, endpoint, secret string, in chatInput) ([]byte, string, map[string]string) {
-	endpoint = strings.TrimSuffix(endpoint, "/")
-	if vendor == "claude" {
-		max := in.MaxTokens
-		if max <= 0 {
-			max = 1024
-		}
-		payload := map[string]any{"model": in.Model, "max_tokens": max, "messages": in.Messages}
-		if in.System != "" {
-			payload["system"] = in.System
-		}
-		b, _ := json.Marshal(payload)
-		return b, endpoint + "/v1/messages", map[string]string{"x-api-key": secret, "anthropic-version": "2023-06-01"}
-	}
-	payload := map[string]any{"model": in.Model, "messages": in.Messages, "stream": false}
-	if in.MaxTokens > 0 {
-		payload["max_tokens"] = in.MaxTokens
-	}
-	if in.Temperature != nil {
-		payload["temperature"] = *in.Temperature
-	}
-	b, _ := json.Marshal(payload)
-	return b, endpoint + "/v1/chat/completions", map[string]string{"Authorization": "Bearer " + secret}
-}
-func parseUpstream(vendor string, raw []byte) (string, map[string]any) {
-	var v map[string]any
-	_ = json.Unmarshal(raw, &v)
-	usage := map[string]any{}
-	if u, ok := v["usage"].(map[string]any); ok {
-		usage = u
-	}
-	if vendor == "claude" {
-		var sb strings.Builder
-		if blocks, ok := v["content"].([]any); ok {
-			for _, b := range blocks {
-				if m, ok := b.(map[string]any); ok {
-					sb.WriteString(fmt.Sprint(m["text"]))
-				}
-			}
-		}
-		return sb.String(), usage
-	}
-	if choices, ok := v["choices"].([]any); ok && len(choices) > 0 {
-		if c, ok := choices[0].(map[string]any); ok {
-			if msg, ok := c["message"].(map[string]any); ok {
-				return fmt.Sprint(msg["content"]), usage
-			}
-		}
-	}
-	return "", usage
-}
-func estimateChatPoints(per1k string, in chatInput) float64 {
-	chars := 0
-	for _, m := range in.Messages {
-		chars += len(fmt.Sprint(m.Content))
-	}
-	tokens := float64(chars/4 + in.MaxTokens + 256)
-	return parseDecimal(per1k) * tokens / 1000
-}
-func usageNum(u map[string]any, keys ...string) float64 {
-	for _, k := range keys {
-		if v, ok := u[k].(float64); ok {
-			return v
-		}
-	}
-	return 0
-}
-func priceUsage(priceJSON, retailPer1k, supplyPer1k string, usage map[string]any) (float64, float64) {
-	var prices map[string]float64
-	_ = json.Unmarshal([]byte(priceJSON), &prices)
-	input := usageNum(usage, "prompt_tokens", "input_tokens")
-	output := usageNum(usage, "completion_tokens", "output_tokens")
-	cache := usageNum(usage, "cache_read_input_tokens", "cached_tokens")
-	thinking := usageNum(usage, "reasoning_tokens", "thinking_tokens")
-	tool := usageNum(usage, "tool_tokens")
-	if len(prices) > 0 {
-		retail := (input*prices["input"] + output*prices["output"] + cache*prices["cache"] + thinking*prices["thinking"] + tool*prices["tool"]) / 1000
-		supply := retail
-		if parseDecimal(retailPer1k) > 0 {
-			supply = retail * parseDecimal(supplyPer1k) / parseDecimal(retailPer1k)
-		}
-		return ceilPoints(retail), ceilPoints(supply)
-	}
-	total := input + output + cache + thinking + tool
-	if total == 0 {
-		total = 1
-	}
-	return ceilPoints(parseDecimal(retailPer1k) * total / 1000), ceilPoints(parseDecimal(supplyPer1k) * total / 1000)
-}
-func (s *server) chargeChat(r *http.Request, tenantID, userID, specID, channelID int64, model string, retail, supply float64, usage map[string]any) error {
+
+// chargeChat settles one successful chat call and writes its call detail
+// row (actual channel, billing mode, usage, duration, request id).
+func (s *server) chargeChat(r *http.Request, tenantID, userID, apiKeyID int64, model string, result modelhub.ChatResult, retail, supply float64) error {
 	return s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
 		var t, u struct{ Available, Frozen string }
 		if err := tx.Table("tenant").Clauses(clause.Locking{Strength: "UPDATE"}).Select("available_points AS available,frozen_points AS frozen").Where("id=? AND status='active'", tenantID).Take(&t).Error; err != nil {
@@ -293,19 +189,11 @@ func (s *server) chargeChat(r *http.Request, tenantID, userID, specID, channelID
 			return billing.ErrInsufficientBalance
 		}
 		consumeNo := randNo("chat")
-		usageJSON, _ := json.Marshal(usage)
-		if err := tx.Exec(`INSERT INTO ai_task (task_no,tenant_id,user_id,app_code,operation,status,progress,estimated_points,actual_points,finished_at) VALUES (?,?,?,'chat','chat','success',100,?,?,UTC_TIMESTAMP(6))`, randNo("task"), tenantID, userID, retail, retail).Error; err != nil {
+		taskID, consumptionID, err := insertChatCall(tx, r, tenantID, userID, apiKeyID, model, result, consumeNo, supply, retail, "success", "settled")
+		if err != nil {
 			return err
 		}
-		var taskID int64
-		tx.Raw(`SELECT LAST_INSERT_ID()`).Scan(&taskID)
-		snap, _ := json.Marshal(map[string]any{"model": model, "retail": retail, "supply": supply})
-		if err := tx.Exec(`INSERT INTO consumption_log (consume_no,tenant_id,user_id,task_id,call_key,channel_id,spec_id,upstream_request_no,price_snapshot,usage_snapshot,tenant_reserved,user_reserved,tenant_actual,user_actual,run_status,billing_status) VALUES (?,?,?,?, 'chat',?,?,?,?,?,?,?,?,?,'success','settled')`,
-			consumeNo, tenantID, userID, taskID, channelID, specID, consumeNo, snap, usageJSON, supply, retail, supply, retail).Error; err != nil {
-			return err
-		}
-		var consumptionID int64
-		tx.Raw(`SELECT LAST_INSERT_ID()`).Scan(&consumptionID)
+		_ = taskID
 		debit := func(accountType string, accountID int64, avail, frozen string, amount float64) error {
 			after := fmt.Sprintf("%.0f", parseDecimal(avail)-amount)
 			return tx.Exec(`INSERT INTO point_log (tenant_id,account_type,account_id,source_type,source_no,entry_type,consumption_id,available_before,available_delta,available_after,frozen_before,frozen_delta,frozen_after,actor_type,reason) VALUES (?,?,?,?,?,'settle',?,?,?,?,?,0,?,'system','对话消费')`,
@@ -324,16 +212,51 @@ func (s *server) chargeChat(r *http.Request, tenantID, userID, specID, channelID
 	})
 }
 
-func ceilPoints(v float64) float64 {
-	if v <= 0 {
-		return 0
+// recordFailedChat writes a zero-point call detail row for a failed upstream
+// call so every call is visible in the admin call log.
+func (s *server) recordFailedChat(r *http.Request, tenantID, userID, apiKeyID int64, model string, result modelhub.ChatResult) {
+	if result.Route.SpecID == 0 {
+		return
 	}
-	n := float64(int64(v))
-	if n < v {
-		n++
+	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		_, _, err := insertChatCall(tx, r, tenantID, userID, apiKeyID, model, result, randNo("chat"), 0, 0, "failed", "released")
+		return err
+	})
+	if err != nil {
+		s.log.Error("chat_call_log_failed", "error", err)
 	}
-	if n < 1 {
-		n = 1
+}
+
+func insertChatCall(tx *gorm.DB, r *http.Request, tenantID, userID, apiKeyID int64, model string, result modelhub.ChatResult, consumeNo string, supply, retail float64, runStatus, billingStatus string) (int64, int64, error) {
+	usageJSON, _ := json.Marshal(result.UsageRaw)
+	attemptsJSON, _ := json.Marshal(result.Attempts)
+	taskStatus := runStatus
+	if err := tx.Exec(`INSERT INTO ai_task (task_no,tenant_id,user_id,app_code,operation,status,progress,estimated_points,actual_points,finished_at) VALUES (?,?,?,'chat','chat',?,100,?,?,UTC_TIMESTAMP(6))`,
+		randNo("task"), tenantID, userID, taskStatus, retail, retail).Error; err != nil {
+		return 0, 0, err
 	}
-	return n
+	var taskID int64
+	tx.Raw(`SELECT LAST_INSERT_ID()`).Scan(&taskID)
+	snap, _ := json.Marshal(map[string]any{"model": model, "upstream_model": result.Route.UpstreamModel,
+		"billing_mode": result.Pricing.BillingMode, "retail": retail, "supply": supply})
+	var apiKey any
+	if apiKeyID > 0 {
+		apiKey = apiKeyID
+	}
+	if err := tx.Exec(`INSERT INTO consumption_log
+	 (consume_no,tenant_id,user_id,task_id,call_key,channel_id,spec_id,api_key_id,app_code,public_model,upstream_model,
+	  billing_mode,request_id,route_attempts,input_tokens,output_tokens,cache_tokens,thinking_tokens,tool_tokens,
+	  quantity,duration_ms,finished_at,upstream_request_no,price_snapshot,usage_snapshot,
+	  tenant_reserved,user_reserved,tenant_actual,user_actual,run_status,billing_status)
+	 VALUES (?,?,?,?, 'chat',?,?,?,'chat',?,?,?,?,?,?,?,?,?,?,1,?,UTC_TIMESTAMP(6),?,?,?,?,?,?,?,?,?)`,
+		consumeNo, tenantID, userID, taskID, result.Route.ChannelID, result.Route.SpecID, apiKey,
+		model, result.Route.UpstreamModel, result.Pricing.BillingMode, r.Header.Get("X-Request-ID"), attemptsJSON,
+		int64(result.Usage.Input), int64(result.Usage.Output), int64(result.Usage.Cache),
+		int64(result.Usage.Thinking), int64(result.Usage.Tool), result.DurationMS,
+		consumeNo, snap, usageJSON, supply, retail, supply, retail, runStatus, billingStatus).Error; err != nil {
+		return 0, 0, err
+	}
+	var consumptionID int64
+	tx.Raw(`SELECT LAST_INSERT_ID()`).Scan(&consumptionID)
+	return taskID, consumptionID, nil
 }

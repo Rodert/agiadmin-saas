@@ -1,13 +1,6 @@
 -- Commercial MVP completion: tenant self-collection, API keys, codes, chat, storage.
-INSERT INTO app (app_code,name,handler) VALUES ('chat','对话','chat')
-ON DUPLICATE KEY UPDATE name=VALUES(name),handler=VALUES(handler);
-
 ALTER TABLE tenant_brand ADD COLUMN theme_color VARCHAR(32) NOT NULL DEFAULT '#2563eb';
 ALTER TABLE tenant_brand ADD COLUMN announcement VARCHAR(500) NOT NULL DEFAULT '';
-ALTER TABLE channel ADD COLUMN vendor VARCHAR(32) NOT NULL DEFAULT '';
-ALTER TABLE channel ADD COLUMN route_kind VARCHAR(16) NOT NULL DEFAULT 'official';
-ALTER TABLE channel_spec ADD COLUMN capability VARCHAR(16) NOT NULL DEFAULT 'image';
-ALTER TABLE channel_spec ADD COLUMN price_json JSON NULL;
 ALTER TABLE task_asset ADD COLUMN size_bytes BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE task_asset ADD COLUMN content_type VARCHAR(128) NOT NULL DEFAULT '';
 ALTER TABLE task_asset ADD COLUMN expires_at DATETIME(6) NULL;
@@ -73,6 +66,8 @@ CREATE TABLE api_key (
  PRIMARY KEY(id), UNIQUE KEY uq_key_hash(key_hash), KEY idx_tenant_user(tenant_id,user_id),
  FOREIGN KEY(tenant_id,user_id) REFERENCES user(tenant_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
+
+ALTER TABLE consumption_log ADD FOREIGN KEY (api_key_id) REFERENCES api_key (id);
 
 CREATE TABLE chat_conversation (
  id BIGINT NOT NULL AUTO_INCREMENT, tenant_id BIGINT NOT NULL, user_id BIGINT NOT NULL,

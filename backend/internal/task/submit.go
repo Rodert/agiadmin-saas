@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agiadmin/backend/internal/app"
+	"agiadmin/backend/internal/modelhub"
 	driver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -47,21 +48,6 @@ type Submission struct {
 	RequestedCount int    `json:"requested_count"`
 	RetailPoints   string `json:"retail_points"`
 	Created        bool   `json:"created"`
-}
-
-type quote struct {
-	ProviderType string
-	Endpoint     string
-	SecretRef    string
-	SpecID       int64  `json:"spec_id"`
-	ChannelID    int64  `json:"channel_id"`
-	SpecCode     string `json:"spec_code"`
-	Model        string `json:"model"`
-	MeterUnit    string `json:"meter_unit"`
-	MaxQuantity  int    `json:"max_quantity"`
-	Cost         string `json:"cost"`
-	Supply       string `json:"supply"`
-	Retail       string `json:"retail"`
 }
 
 type lockedAccount struct {
@@ -117,19 +103,23 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 			return err
 		}
 
-		var q quote
-		if err := tx.Raw(`SELECT s.id AS spec_id,s.channel_id,s.spec_code,s.model,c.provider_type,c.endpoint,c.secret_ref,s.meter_unit,s.max_quantity,s.cost,
- COALESCE(sp.value,s.default_supply) AS supply,
- COALESCE(tp.value,pp.value,s.default_retail) AS retail
- FROM channel_spec s
- JOIN channel c ON c.id=s.channel_id AND c.app_code='image' AND c.status='active'
- LEFT JOIN price_rule sp ON sp.scope='platform' AND sp.scope_id=0 AND sp.spec_id=s.id AND sp.price_kind='supply'
- LEFT JOIN price_rule pp ON pp.scope='platform' AND pp.scope_id=0 AND pp.spec_id=s.id AND pp.price_kind='retail'
- LEFT JOIN price_rule tp ON tp.scope='tenant' AND tp.scope_id=? AND tp.spec_id=s.id AND tp.price_kind='retail'
- WHERE s.id=? AND s.status='active' FOR SHARE`, in.TenantID, in.SpecID).Scan(&q).Error; err != nil {
+		// The user picked a model from the deduplicated list; the model hub
+		// scheduler chooses which channel actually serves it.
+		publicModel, err := modelhub.ImagePublicModel(ctx, tx, in.SpecID)
+		if err != nil {
+			if errors.Is(err, modelhub.ErrNoRoute) {
+				return ErrInput
+			}
 			return err
 		}
-		if q.SpecID == 0 || q.ChannelID == 0 || q.MaxQuantity < in.RequestedCount {
+		q, err := modelhub.PickImageRoute(ctx, tx, in.TenantID, publicModel, nil)
+		if err != nil {
+			if errors.Is(err, modelhub.ErrNoRoute) {
+				return ErrInput
+			}
+			return err
+		}
+		if q.MaxQuantity < in.RequestedCount {
 			return ErrInput
 		}
 
@@ -186,7 +176,7 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 		consumeNo := newID("consume")
 		priceSnapshot, err := json.Marshal(map[string]any{
 			"spec_id": q.SpecID, "channel_id": q.ChannelID, "spec_code": q.SpecCode,
-			"model": q.Model, "meter_unit": q.MeterUnit, "cost": q.Cost, "supply": q.Supply, "retail": q.Retail,
+			"model": q.PublicModel, "upstream_model": q.UpstreamModel, "meter_unit": q.MeterUnit, "cost": q.Cost, "supply": q.Supply, "retail": q.Retail,
 			"requested_count": in.RequestedCount,
 		})
 		if err != nil {
@@ -215,9 +205,12 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 		if err := tx.Exec("UPDATE ai_task SET business_id=? WHERE id=?", imageTaskID, taskID).Error; err != nil {
 			return err
 		}
+		attemptsJSON, _ := json.Marshal([]modelhub.RouteAttempt{{SpecID: q.SpecID, ChannelID: q.ChannelID, UpstreamModel: q.UpstreamModel, Result: "pending"}})
 		if err := tx.Exec(`INSERT INTO consumption_log
- (consume_no,tenant_id,user_id,task_id,call_key,channel_id,spec_id,upstream_request_no,price_snapshot,tenant_reserved,user_reserved)
- VALUES (?,?,?,?,?,?,?,?,?,?,?)`, consumeNo, in.TenantID, in.UserID, taskID, "image", q.ChannelID, q.SpecID, upstreamRequestNo, priceSnapshot, supplyTotal, retailTotal).Error; err != nil {
+ (consume_no,tenant_id,user_id,task_id,call_key,channel_id,spec_id,app_code,public_model,upstream_model,
+  billing_mode,request_id,route_attempts,quantity,upstream_request_no,price_snapshot,tenant_reserved,user_reserved)
+ VALUES (?,?,?,?,?,?,?,?,?,?,'per_request',?,?,?,?,?,?,?)`, consumeNo, in.TenantID, in.UserID, taskID, "image", q.ChannelID, q.SpecID,
+			"image", q.PublicModel, q.UpstreamModel, consumeNo, attemptsJSON, in.RequestedCount, upstreamRequestNo, priceSnapshot, supplyTotal, retailTotal).Error; err != nil {
 			return err
 		}
 		var consumptionID int64
@@ -236,7 +229,7 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 		if err := tx.Exec("UPDATE user SET available_points=?,frozen_points=frozen_points+? WHERE tenant_id=? AND id=?", subtractPoints(userRow.AvailablePoints, retailTotal), retailTotal, in.TenantID, in.UserID).Error; err != nil {
 			return err
 		}
-		jobPayload, err := json.Marshal(map[string]any{"provider_type": q.ProviderType, "endpoint": q.Endpoint, "secret_ref": q.SecretRef, "prompt": in.Prompt, "params": json.RawMessage(params), "spec_id": q.SpecID, "requested_count": in.RequestedCount, "consume_no": consumeNo})
+		jobPayload, err := json.Marshal(map[string]any{"provider_type": q.ProviderType, "endpoint": q.Endpoint, "secret_ref": q.SecretRef, "prompt": in.Prompt, "params": json.RawMessage(params), "spec_id": q.SpecID, "public_model": q.PublicModel, "upstream_model": q.UpstreamModel, "tried_spec_ids": []int64{q.SpecID}, "requested_count": in.RequestedCount, "consume_no": consumeNo})
 		if err != nil {
 			return err
 		}
@@ -258,7 +251,7 @@ func SubmitImage(ctx context.Context, db *gorm.DB, in SubmitImageInput) (Submiss
 			}
 			return err
 		}
-		result = Submission{TaskNo: taskNo, Status: "queued", Progress: 0, SpecID: q.SpecID, Model: q.Model, RequestedCount: in.RequestedCount, RetailPoints: retailTotal, Created: true}
+		result = Submission{TaskNo: taskNo, Status: "queued", Progress: 0, SpecID: q.SpecID, Model: q.PublicModel, RequestedCount: in.RequestedCount, RetailPoints: retailTotal, Created: true}
 		return nil
 	})
 	var duplicate existingSubmissionError

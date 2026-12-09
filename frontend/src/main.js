@@ -12,6 +12,9 @@ import ImageSettings from './views/ImageSettings.vue'
 import SystemPage from './views/SystemPage.vue'
 import UserApp from './views/UserApp.vue'
 import Commerce from './views/Commerce.vue'
+import Domains from './views/Domains.vue'
+import Channels from './views/Channels.vue'
+import CallLogs from './views/CallLogs.vue'
 import 'element-plus/es/components/button/style/css'
 import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/table/style/css'
@@ -27,6 +30,9 @@ const router = createRouter({
     { path: sitePrefix + '/:scope(platform|tenant)/commerce', component: Commerce, props: route => ({ scope: route.params.scope }) },
     { path: sitePrefix + '/:scope(platform|tenant)/overview', component: Overview },
     { path: sitePrefix + '/platform/tenants', component: Directory, props: { kind: 'tenants' } },
+    { path: sitePrefix + '/platform/domains', component: Domains },
+    { path: sitePrefix + '/platform/channels', component: Channels },
+    { path: sitePrefix + '/:scope(platform|tenant)/call-logs', component: CallLogs, props: route => ({ scope: route.params.scope }) },
     { path: sitePrefix + '/tenant/users', component: Directory, props: { kind: 'users' } },
     { path: sitePrefix + '/:scope(platform|tenant)/admins', component: Directory, props: { kind: 'admins' } },
     { path: sitePrefix + '/tenant/site-settings', component: SiteSettings },
@@ -34,7 +40,7 @@ const router = createRouter({
     { path: sitePrefix + '/:scope(platform|tenant)/image-prices', component: PriceList },
     { path: sitePrefix + '/tenant/image-settings', component: ImageSettings },
     { path: sitePrefix + '/:scope(platform|tenant)/refund-contact', component: RefundContact },
-    { path: sitePrefix + '/:scope(platform|tenant)/:module(channels|roles|menus|configs|operation-logs|login-logs|online-users|monitor)', component: SystemPage, props: route => ({ scope: route.params.scope, module: route.params.module }) },
+    { path: sitePrefix + '/:scope(platform|tenant)/:module(roles|menus|configs|operation-logs|login-logs|online-users|monitor)', component: SystemPage, props: route => ({ scope: route.params.scope, module: route.params.module }) },
     { path: '/:pathMatch(.*)*', component: { render: () => null } },
   ],
 })

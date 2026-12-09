@@ -15,7 +15,7 @@ import (
 	"agiadmin/backend/internal/app"
 	"agiadmin/backend/internal/billing"
 	"agiadmin/backend/internal/identity"
-	"agiadmin/backend/internal/provider"
+	"agiadmin/backend/internal/modelhub"
 	"agiadmin/backend/internal/system"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -41,6 +41,8 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 	area := "tenant"
 	if platform {
 		area = "platform"
+		mux.HandleFunc("POST /v1/payment/notify", s.paymentNotifyPlatform)
+		mux.HandleFunc("GET /v1/payment/notify", s.paymentNotifyPlatform)
 	}
 	mux.HandleFunc("GET /v1/admin/entry", func(w http.ResponseWriter, r *http.Request) {
 		name := "平台后台"
@@ -165,7 +167,7 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 	}))
 	if platform {
 		mux.HandleFunc("GET /v1/admin/channels", protect("channels", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
-			items, err := provider.ListChannels(r.Context(), s.db)
+			items, err := modelhub.ListChannels(r.Context(), s.db)
 			if err != nil {
 				s.fail(w, r, err)
 				return
@@ -173,11 +175,11 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 			reply(w, http.StatusOK, items)
 		}))
 		mux.HandleFunc("POST /v1/admin/channels", protect("channels-write", func(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
-			var in provider.ChannelInput
+			var in modelhub.ChannelInput
 			if !s.decode(w, r, &in) {
 				return
 			}
-			item, err := provider.SaveChannel(r.Context(), s.db, 0, in)
+			item, err := modelhub.SaveChannel(r.Context(), s.db, 0, in)
 			if err != nil {
 				s.fail(w, r, err)
 				return
@@ -191,11 +193,11 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 				s.fail(w, r, billing.ErrInput)
 				return
 			}
-			var in provider.ChannelInput
+			var in modelhub.ChannelInput
 			if !s.decode(w, r, &in) {
 				return
 			}
-			item, err := provider.SaveChannel(r.Context(), s.db, id, in)
+			item, err := modelhub.SaveChannel(r.Context(), s.db, id, in)
 			if err != nil {
 				s.fail(w, r, err)
 				return
@@ -209,7 +211,7 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 				s.fail(w, r, billing.ErrInput)
 				return
 			}
-			items, err := provider.ListSpecs(r.Context(), s.db, channelID)
+			items, err := modelhub.ListSpecs(r.Context(), s.db, channelID)
 			if err != nil {
 				s.fail(w, r, err)
 				return
@@ -222,11 +224,11 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 				s.fail(w, r, billing.ErrInput)
 				return
 			}
-			var in provider.SpecInput
+			var in modelhub.SpecInput
 			if !s.decode(w, r, &in) {
 				return
 			}
-			item, err := provider.SaveSpec(r.Context(), s.db, channelID, 0, in)
+			item, err := modelhub.SaveSpec(r.Context(), s.db, channelID, 0, in)
 			if err != nil {
 				s.fail(w, r, err)
 				return
@@ -241,17 +243,75 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 				s.fail(w, r, billing.ErrInput)
 				return
 			}
-			var in provider.SpecInput
+			var in modelhub.SpecInput
 			if !s.decode(w, r, &in) {
 				return
 			}
-			item, err := provider.SaveSpec(r.Context(), s.db, channelID, id, in)
+			item, err := modelhub.SaveSpec(r.Context(), s.db, channelID, id, in)
 			if err != nil {
 				s.fail(w, r, err)
 				return
 			}
 			s.log.Info("provider_spec_updated", "admin_id", actor.ID, "channel_id", channelID, "spec_id", item.ID)
 			reply(w, http.StatusOK, item)
+		}))
+		mux.HandleFunc("POST /v1/admin/channels/{id}/fetch-models", protect("channels-write", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+			id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if err != nil || id <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			var in modelhub.FetchOptions
+			if !s.decodeOptional(w, r, &in) {
+				return
+			}
+			models, err := modelhub.FetchModels(r.Context(), s.db, id, in)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			ids := make([]string, 0, len(models))
+			for _, model := range models {
+				ids = append(ids, model.ID)
+			}
+			reply(w, http.StatusOK, map[string]any{"models": models, "model_ids": ids, "count": len(models)})
+		}))
+		mux.HandleFunc("POST /v1/admin/channels/{id}/import-models", protect("channels-write", func(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
+			id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if err != nil || id <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			var in struct {
+				Models []modelhub.SpecInput `json:"models"`
+			}
+			if !s.decodeLarge(w, r, &in) {
+				return
+			}
+			items, err := modelhub.ImportModels(r.Context(), s.db, id, in.Models)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			s.log.Info("provider_models_imported", "admin_id", actor.ID, "channel_id", id, "count", len(items))
+			reply(w, http.StatusCreated, map[string]any{"items": items, "count": len(items)})
+		}))
+		mux.HandleFunc("POST /v1/admin/channels/{id}/test", protect("channels-write", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+			id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if err != nil || id <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			var in modelhub.FetchOptions
+			if !s.decodeOptional(w, r, &in) {
+				return
+			}
+			result, err := modelhub.TestChannel(r.Context(), s.db, id, in)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			reply(w, http.StatusOK, result)
 		}))
 	}
 	mux.HandleFunc("GET /v1/admin/image-prices", protect("image-prices", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
@@ -376,7 +436,34 @@ func (s *server) recordOperation(r *http.Request, scope system.Scope, principalT
 }
 
 func (s *server) decode(w http.ResponseWriter, r *http.Request, dest any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	return s.decodeLimit(w, r, dest, 8192)
+}
+
+func (s *server) decodeLarge(w http.ResponseWriter, r *http.Request, dest any) bool {
+	return s.decodeLimit(w, r, dest, 1<<20)
+}
+
+// decodeOptional accepts an empty body (saved channel values are used).
+func (s *server) decodeOptional(w http.ResponseWriter, r *http.Request, dest any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8192))
+	if err != nil {
+		s.fail(w, r, billing.ErrInput)
+		return false
+	}
+	if len(body) == 0 {
+		return true
+	}
+	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec.DisallowUnknownFields()
+	if dec.Decode(dest) != nil {
+		s.fail(w, r, billing.ErrInput)
+		return false
+	}
+	return true
+}
+
+func (s *server) decodeLimit(w http.ResponseWriter, r *http.Request, dest any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if dec.Decode(dest) != nil || dec.Decode(&struct{}{}) != io.EOF {
 		s.fail(w, r, billing.ErrInput)

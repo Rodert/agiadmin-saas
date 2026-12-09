@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net"
 	"regexp"
 	"strconv"
 	"strings"
@@ -95,6 +94,10 @@ func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string
 		if err := tx.Exec("INSERT INTO membership_plan (tenant_id,plan_code,name,is_default) VALUES (?,'free','免费会员',1)", site.ID).Error; err != nil {
 			return err
 		}
+		// App rows for task FKs: chat is on by default, image needs a grant.
+		if err := tx.Exec("INSERT INTO tenant_app (tenant_id,app_code,granted,enabled) VALUES (?,'chat',1,1),(?,'image',0,0)", site.ID, site.ID).Error; err != nil {
+			return err
+		}
 		if err := tx.Exec("INSERT INTO distribution_config (tenant_id) VALUES (?)", site.ID).Error; err != nil {
 			return err
 		}
@@ -121,11 +124,15 @@ func Create(ctx context.Context, db *gorm.DB, sn, name, account, password string
 }
 
 // Resolve checks host ownership before the HTTP layer dispatches a tenant route.
+//
+// Domain binding is mandatory outside local development: when the platform
+// host is not localhost/loopback, a tenant site (including the demo tenant
+// and the /t/{id} path form) only opens when the tenant has an active bound
+// domain, and a subdomain/custom host only opens for its bound tenant.
 func Resolve(ctx context.Context, db *gorm.DB, platform, host, path string) (Site, string, error) {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	host = normalizeHost(host)
+	platform = normalizeHost(platform)
+	local := IsLocalPlatformHost(platform)
 	query := db.WithContext(ctx).Table("tenant t").Select("t.id,t.sn,b.site_name AS name,COALESCE(b.logo_key,'') AS logo_key,COALESCE(b.contact,'') AS contact,b.theme_color,b.announcement").
 		Joins("JOIN tenant_brand b ON b.tenant_id=t.id").
 		Where("t.status='active' AND (t.contract_expires_at IS NULL OR t.contract_expires_at > UTC_TIMESTAMP(6))")
@@ -141,17 +148,33 @@ func Resolve(ctx context.Context, db *gorm.DB, platform, host, path string) (Sit
 			return Site{}, "", gorm.ErrRecordNotFound
 		}
 		query = query.Where("t.id=?", id)
+		if !local {
+			query = query.Where(`EXISTS (SELECT 1 FROM tenant_domain d
+			 WHERE d.tenant_id=t.id AND d.status='active' AND d.verified_at IS NOT NULL)`)
+		}
 		path = "/" + rest
 	case strings.HasSuffix(host, suffix):
 		code := strings.TrimSuffix(host, suffix)
 		if !slug.MatchString(code) {
 			return Site{}, "", gorm.ErrRecordNotFound
 		}
-		query = query.Where("t.sn=?", code)
+		if local {
+			query = query.Where("t.sn=?", code)
+		} else {
+			// The bound platform_subdomain record decides ownership, so an
+			// unbound tenant code never opens on the platform suffix.
+			query = query.Joins("JOIN tenant_domain d ON d.tenant_id=t.id").
+				Where("d.normalized_host=? AND d.kind='platform_subdomain' AND d.status='active' AND d.verified_at IS NOT NULL", host)
+		}
 	default:
-		query = query.Joins("JOIN tenant_domain d ON d.tenant_id=t.id").Where("d.normalized_host=? AND d.status='active' AND d.verified_at IS NOT NULL", host)
+		query = query.Joins("JOIN tenant_domain d ON d.tenant_id=t.id").
+			Where("d.normalized_host=? AND d.kind='custom' AND d.status='active' AND d.verified_at IS NOT NULL", host)
 	}
 	var site Site
 	err := query.Take(&site).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) && !local {
+		// Distinguish "site exists but domain not bound" for a clear error.
+		return Site{}, "", ErrDomainNotBound
+	}
 	return site, path, err
 }

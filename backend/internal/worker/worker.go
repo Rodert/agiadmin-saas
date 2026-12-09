@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"agiadmin/backend/internal/billing"
 	"agiadmin/backend/internal/modelgate"
+	"agiadmin/backend/internal/modelhub"
 	"agiadmin/backend/internal/provider"
 	"agiadmin/backend/internal/task"
 	"gorm.io/gorm"
@@ -31,7 +33,10 @@ type call struct {
 	RequestID      string
 	Endpoint       string
 	SecretRef      string
-	Model          string
+	Model          string // upstream model name
+	PublicModel    string
+	SpecID         int64
+	TriedSpecIDs   []int64
 	Prompt         string
 	Params         []byte
 	Count          int
@@ -43,7 +48,12 @@ type payload struct {
 	SecretRef      string          `json:"secret_ref"`
 	Prompt         string          `json:"prompt"`
 	Params         json.RawMessage `json:"params"`
+	SpecID         int64           `json:"spec_id"`
+	PublicModel    string          `json:"public_model"`
+	UpstreamModel  string          `json:"upstream_model"`
+	TriedSpecIDs   []int64         `json:"tried_spec_ids"`
 	RequestedCount int             `json:"requested_count"`
+	ConsumeNo      string          `json:"consume_no"`
 }
 
 func (r Runner) Run(ctx context.Context) error {
@@ -117,15 +127,21 @@ func (r Runner) ProcessOnce(ctx context.Context) (bool, error) {
 	})
 	cancel()
 	if err != nil {
+		_ = modelhub.ReportRouteFailure(ctx, r.DB, request.SpecID)
 		switch modelgate.AcceptanceOf(err) {
 		case modelgate.AcceptanceNotAccepted:
+			// Definitely not accepted upstream: fail over to another
+			// channel for the retry. Points stay frozen, never re-charged.
+			r.failover(ctx, job, request)
 			return true, task.RetryOrDead(ctx, r.DB, job.ID, job.LeaseToken, err.Error())
 		case modelgate.AcceptanceUnknown:
+			// May have been accepted: never resubmit to another channel.
 			return true, task.MarkUnknown(ctx, r.DB, job.ID, job.LeaseToken, err.Error())
 		default:
 			return true, r.fail(ctx, job, "Provider 调用失败")
 		}
 	}
+	_ = modelhub.ReportRouteSuccess(ctx, r.DB, request.SpecID)
 	if len(result.Outputs) == 0 || len(result.Outputs) > request.Count {
 		return true, r.fail(ctx, job, "Provider 返回结果数量无效")
 	}
@@ -139,6 +155,7 @@ func (r Runner) ProcessOnce(ctx context.Context) (bool, error) {
 		TenantActual: multiplyDecimal(request.SupplyPerImage, len(result.Outputs)),
 		UserActual:   multiplyDecimal(request.RetailPerImage, len(result.Outputs)),
 		Usage:        result.Usage,
+		Quantity:     len(result.Outputs),
 	}, outputs)
 	if errors.Is(err, task.ErrLeaseLost) {
 		return true, nil
@@ -174,7 +191,15 @@ WHERE j.id=?`, job.ID).Scan(&raw).Error; err != nil {
 	if len(data.Params) == 0 {
 		data.Params = json.RawMessage(`{}`)
 	}
-	if raw.Model == "" || data.ProviderType == "" || data.Endpoint == "" || data.Prompt == "" || data.RequestedCount <= 0 {
+	upstreamModel := data.UpstreamModel
+	if upstreamModel == "" {
+		upstreamModel = raw.Model
+	}
+	publicModel := data.PublicModel
+	if publicModel == "" {
+		publicModel = raw.Model
+	}
+	if upstreamModel == "" || data.ProviderType == "" || data.Endpoint == "" || data.Prompt == "" || data.RequestedCount <= 0 {
 		return call{}, errors.New("job payload is incomplete")
 	}
 	return call{
@@ -183,11 +208,75 @@ WHERE j.id=?`, job.ID).Scan(&raw).Error; err != nil {
 		RequestID:    raw.RequestID,
 		Endpoint:     data.Endpoint,
 		SecretRef:    data.SecretRef,
-		Model:        raw.Model,
+		Model:        upstreamModel,
+		PublicModel:  publicModel,
+		SpecID:       data.SpecID,
+		TriedSpecIDs: data.TriedSpecIDs,
 		Prompt:       data.Prompt,
 		Params:       data.Params,
 		Count:        data.RequestedCount,
 	}, nil
+}
+
+// failover re-points a not-accepted job at the next route for the same
+// public model, recording the switch on the call detail row. The frozen
+// supply/retail amounts do not change.
+func (r Runner) failover(ctx context.Context, job task.Job, request call) {
+	if request.PublicModel == "" {
+		return
+	}
+	tried := request.TriedSpecIDs
+	if request.SpecID > 0 && !slices.Contains(tried, request.SpecID) {
+		tried = append(tried, request.SpecID)
+	}
+	route, err := modelhub.PickRoute(ctx, r.DB, modelhub.Query{
+		AppCode: "image", PublicModel: request.PublicModel, ExcludeSpecIDs: tried,
+	})
+	if err != nil {
+		return // no other channel; retry keeps the current route
+	}
+	var raw struct{ Payload []byte }
+	if err := r.DB.WithContext(ctx).Raw(`SELECT payload FROM ai_task_job WHERE id=?`, job.ID).Scan(&raw).Error; err != nil {
+		return
+	}
+	var data payload
+	if json.Unmarshal(raw.Payload, &data) != nil {
+		return
+	}
+	data.ProviderType = route.ProviderType
+	data.Endpoint = route.Endpoint
+	data.SecretRef = route.SecretRef
+	data.SpecID = route.SpecID
+	data.UpstreamModel = route.UpstreamModel
+	data.TriedSpecIDs = append(tried, route.SpecID)
+	updated, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	attempts, _ := json.Marshal(routeAttempts(data.TriedSpecIDs, route))
+	_ = r.DB.WithContext(ctx).Exec(`UPDATE ai_task_job SET payload=? WHERE id=?`, updated, job.ID).Error
+	_ = r.DB.WithContext(ctx).Exec(`UPDATE consumption_log
+	 SET channel_id=?,spec_id=?,upstream_model=?,route_attempts=?,
+	     price_snapshot=JSON_SET(price_snapshot,'$.spec_id',?,'$.channel_id',?,'$.upstream_model',?)
+	 WHERE tenant_id=? AND task_id=?`,
+		route.ChannelID, route.SpecID, route.UpstreamModel, attempts,
+		route.SpecID, route.ChannelID, route.UpstreamModel, job.TenantID, job.TaskID).Error
+	r.logger().Info("worker_route_failover", "job_id", job.ID, "spec_id", route.SpecID, "channel_id", route.ChannelID)
+}
+
+func routeAttempts(tried []int64, next modelhub.Route) []modelhub.RouteAttempt {
+	attempts := make([]modelhub.RouteAttempt, 0, len(tried))
+	for _, specID := range tried {
+		result := "failed"
+		attempt := modelhub.RouteAttempt{SpecID: specID, Result: result}
+		if specID == next.SpecID {
+			attempt.ChannelID = next.ChannelID
+			attempt.UpstreamModel = next.UpstreamModel
+			attempt.Result = "pending"
+		}
+		attempts = append(attempts, attempt)
+	}
+	return attempts
 }
 
 func (r Runner) fail(ctx context.Context, job task.Job, reason string) error {

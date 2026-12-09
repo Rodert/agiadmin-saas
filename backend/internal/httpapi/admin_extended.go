@@ -1,15 +1,14 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"agiadmin/backend/internal/billing"
+	"agiadmin/backend/internal/modelhub"
 	"agiadmin/backend/internal/task"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -19,14 +18,19 @@ func (s *server) extendedAdmin(mux routeRegistrar, platform bool, protect adminG
 	if platform {
 		mux.HandleFunc("POST /v1/admin/tenants/{tenant}/supply-purchases", protect("commerce", s.supplyPurchase))
 		mux.HandleFunc("POST /v1/admin/tenants/{tenant}/annual-fees", protect("commerce", s.annualFee))
-		mux.HandleFunc("POST /v1/admin/tenants/{tenant}/domains", protect("commerce", s.bindDomain))
-		mux.HandleFunc("POST /v1/admin/domains/{id}/verify", protect("commerce", s.verifyDomain))
+		s.domainRoutes(mux, protect)
 		mux.HandleFunc("GET /v1/admin/content/{type}/{id}", protect("commerce", s.reviewContent))
 		mux.HandleFunc("POST /v1/admin/jobs/{id}/replay", protect("commerce", s.replayJob))
 		mux.HandleFunc("GET /v1/admin/finance", protect("commerce", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
 			s.rows(w, r, `SELECT * FROM finance_adjustment ORDER BY id DESC LIMIT 100`)
 		}))
 	}
+	mux.HandleFunc("GET /v1/admin/call-logs", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+		s.callLogs(w, r, scopeID, platform)
+	}))
+	mux.HandleFunc("GET /v1/admin/call-logs/options", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+		s.callLogOptions(w, r, scopeID, platform)
+	}))
 	mux.HandleFunc("GET /v1/admin/commerce", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 		tenantID := scopeID
 		if platform {
@@ -145,83 +149,6 @@ func (s *server) annualFee(w http.ResponseWriter, r *http.Request, _ int64, acto
 		return
 	}
 	reply(w, 201, map[string]any{"expires_at": expires})
-}
-func (s *server) bindDomain(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
-	tenantID := tenantParam(r)
-	var in struct {
-		Host string `json:"host"`
-	}
-	if !s.decode(w, r, &in) {
-		return
-	}
-	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(in.Host), "."))
-	if host == "" || strings.Contains(host, "/") {
-		s.fail(w, r, billing.ErrInput)
-		return
-	}
-	challenge := randNo("verify")
-	err := s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		var existing struct{ TenantID int64 }
-		tx.Raw(`SELECT tenant_id FROM tenant_domain WHERE normalized_host=? FOR UPDATE`, host).Scan(&existing)
-		if existing.TenantID != 0 && existing.TenantID != tenantID {
-			return billing.ErrConflict
-		}
-		if err := tx.Exec(`INSERT INTO tenant_domain (tenant_id,normalized_host,status) VALUES (?,?,'pending') ON DUPLICATE KEY UPDATE status='pending',verified_at=NULL`, tenantID, host).Error; err != nil {
-			return err
-		}
-		return tx.Exec(`INSERT INTO domain_verification (tenant_id,host,applicant_type,applicant_id,challenge,revision,expires_at,status) VALUES (?,?,'platform_admin',?,?,1,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 7 DAY),'pending') ON DUPLICATE KEY UPDATE challenge=VALUES(challenge),expires_at=VALUES(expires_at),status='pending'`, tenantID, host, actor.ID, challenge).Error
-	})
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	reply(w, 201, map[string]any{"host": host, "txt_record": "_agiadmin-verify." + host, "txt_value": challenge, "status": "pending"})
-}
-func (s *server) verifyDomain(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	var row struct {
-		TenantID        int64
-		Host, Challenge string
-	}
-	if err := s.db.WithContext(r.Context()).Raw(`SELECT d.tenant_id,d.normalized_host AS host,v.challenge FROM tenant_domain d JOIN domain_verification v ON v.tenant_id=d.tenant_id AND v.host=d.normalized_host WHERE d.id=? ORDER BY v.id DESC LIMIT 1`, id).Scan(&row).Error; err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	txts, err := net.LookupTXT("_agiadmin-verify." + row.Host)
-	verified := false
-	if err == nil {
-		for _, t := range txts {
-			if t == row.Challenge {
-				verified = true
-			}
-		}
-	}
-	// Platform admin may confirm after manual DNS/HTTPS check in local/dev.
-	var in struct {
-		ManualConfirm bool `json:"manual_confirm"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&in)
-	if in.ManualConfirm {
-		verified = true
-	}
-	if !verified {
-		reply(w, 409, map[string]string{"error": "domain_verification_failed"})
-		return
-	}
-	err = s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(`UPDATE tenant_domain SET status='active',verified_at=UTC_TIMESTAMP(6) WHERE id=?`, id).Error; err != nil {
-			return err
-		}
-		if err := tx.Exec(`UPDATE domain_verification SET status='verified' WHERE tenant_id=? AND host=?`, row.TenantID, row.Host).Error; err != nil {
-			return err
-		}
-		return tx.Exec(`UPDATE tenant SET primary_domain_id=?,access_mode='alias' WHERE id=?`, id, row.TenantID).Error
-	})
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	reply(w, 200, map[string]string{"status": "active"})
 }
 func (s *server) reviewContent(w http.ResponseWriter, r *http.Request, _ int64, actor adminActor) {
 	typ := r.PathValue("type")
@@ -507,4 +434,152 @@ func (s *server) financeAdjustment(w http.ResponseWriter, r *http.Request, scope
 		return
 	}
 	reply(w, 201, map[string]string{"adjustment_no": no, "note": fmt.Sprint("recorded")})
+}
+
+// callLogs pages call details. Tenant admins only ever see their own tenant;
+// platform admins may filter by tenant.
+func (s *server) callLogs(w http.ResponseWriter, r *http.Request, scopeID int64, platform bool) {
+	query := r.URL.Query()
+	filter := billing.CallLogFilter{
+		Model:   strings.TrimSpace(query.Get("model")),
+		Status:  strings.TrimSpace(query.Get("status")),
+		AppCode: strings.TrimSpace(query.Get("app_code")),
+	}
+	parseID := func(name string) (int64, bool) {
+		raw := query.Get(name)
+		if raw == "" {
+			return 0, true
+		}
+		id, err := strconv.ParseInt(raw, 10, 64)
+		return id, err == nil && id > 0
+	}
+	var ok bool
+	if filter.UserID, ok = parseID("user_id"); !ok {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	if filter.APIKeyID, ok = parseID("api_key_id"); !ok {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	if filter.APIKeyID == 0 {
+		if filter.APIKeyID, ok = parseID("key_id"); !ok {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
+	}
+	if filter.ChannelID, ok = parseID("channel_id"); !ok {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	if platform {
+		if filter.TenantID, ok = parseID("tenant_id"); !ok {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
+	} else {
+		filter.TenantID = scopeID
+	}
+	parseTime := func(name string) (*time.Time, bool) {
+		raw := query.Get(name)
+		if raw == "" {
+			return nil, true
+		}
+		for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02"} {
+			if parsed, err := time.ParseInLocation(layout, raw, time.UTC); err == nil {
+				return &parsed, true
+			}
+		}
+		return nil, false
+	}
+	if filter.From, ok = parseTime("from"); !ok {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	if filter.To, ok = parseTime("to"); !ok {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	if raw := query.Get("page"); raw != "" {
+		page, err := strconv.Atoi(raw)
+		if err != nil || page < 1 {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
+		filter.Page = page
+	}
+	if raw := query.Get("page_size"); raw != "" {
+		size, err := strconv.Atoi(raw)
+		if err != nil || size < 1 || size > 100 {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
+		filter.PageSize = size
+	}
+	page, err := billing.CallLogs(r.Context(), s.db, filter)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if channels, err := modelhub.ListChannels(r.Context(), s.db); err == nil {
+		byID := make(map[int64]modelhub.Channel, len(channels))
+		for _, channel := range channels {
+			byID[channel.ID] = channel
+		}
+		for i := range page.Items {
+			if channel, exists := byID[page.Items[i].ChannelID]; exists {
+				page.Items[i].ChannelCode = channel.Code
+				page.Items[i].ChannelName = channel.Name
+				page.Items[i].ProviderType = channel.ProviderType
+			}
+		}
+	}
+	reply(w, 200, page)
+}
+
+// callLogOptions returns searchable dropdown data for the call-log filters:
+// tenants, users, API keys, models and channels.
+func (s *server) callLogOptions(w http.ResponseWriter, r *http.Request, scopeID int64, platform bool) {
+	search := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(search) > 100 {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	tenantScope := scopeID
+	if platform {
+		tenantScope = 0
+		if raw := r.URL.Query().Get("tenant_id"); raw != "" {
+			id, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || id <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			tenantScope = id
+		}
+	}
+	options, err := billing.CallLogOptionsFor(r.Context(), s.db, tenantScope, search)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	channels, err := modelhub.ListChannels(r.Context(), s.db)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	channelOptions := []billing.CallLogOption{}
+	for _, channel := range channels {
+		label := channel.Name
+		if label == "" {
+			label = channel.Code
+		}
+		if search != "" && !strings.Contains(strings.ToLower(label+" "+channel.Code), strings.ToLower(search)) {
+			continue
+		}
+		channelOptions = append(channelOptions, billing.CallLogOption{ID: channel.ID, Label: label, SN: channel.Code})
+	}
+	reply(w, 200, map[string]any{
+		"tenants": options.Tenants, "users": options.Users, "api_keys": options.APIKeys,
+		"models": options.Models, "channels": channelOptions,
+	})
 }

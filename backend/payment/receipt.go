@@ -39,12 +39,23 @@ func (s *Service) GetPayment(ctx context.Context, tenantID int64, payNo string, 
 
 // HandleNotify accepts a gateway form parsed from one source, either the POST body or the GET query.
 func (s *Service) HandleNotify(ctx context.Context, form url.Values) error {
+	return s.HandleNotifyForTenant(ctx, 0, form)
+}
+
+// HandleNotifyForTenant additionally requires the payment intent to belong
+// to tenantID (the domain tenant the callback arrived on). tenantID 0 means
+// the platform host, where the intent itself identifies the tenant.
+func (s *Service) HandleNotifyForTenant(ctx context.Context, tenantID int64, form url.Values) error {
 	payNo := form.Get("out_trade_no")
 	if !identifier.MatchString(payNo) || len(form["out_trade_no"]) != 1 {
 		return ErrUnverified
 	}
 	var order intent
-	err := s.db.WithContext(ctx).Table("payment_intent").Where("pay_no = ?", payNo).Take(&order).Error
+	query := s.db.WithContext(ctx).Table("payment_intent").Where("pay_no = ?", payNo)
+	if tenantID > 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	err := query.Take(&order).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrUnverified
 	}

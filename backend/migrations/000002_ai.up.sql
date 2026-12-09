@@ -37,39 +37,63 @@ CREATE TABLE `app_config` (
     FOREIGN KEY (tenant_id,app_code) REFERENCES `tenant_app` (tenant_id,app_code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='租户应用配置';
 
+-- 渠道 = 一家上游账号（协议 provider_type + 地址 endpoint + Key secret_ref），
+-- 一家渠道挂多个模型规格；应用归属在规格上，不在渠道上。
 CREATE TABLE `channel` (
     id BIGINT NOT NULL AUTO_INCREMENT,
     `code` VARCHAR(64) NOT NULL,
-    `app_code` VARCHAR(64) NOT NULL,
+    `name` VARCHAR(120) NOT NULL DEFAULT '',
     `provider_type` VARCHAR(64) NOT NULL,
+    `route_kind` VARCHAR(16) NOT NULL DEFAULT 'official',
     `endpoint` VARCHAR(512) NOT NULL,
-    `secret_ref` VARCHAR(255) NOT NULL,
+    `secret_ref` VARCHAR(512) NOT NULL DEFAULT '',
     `status` VARCHAR(16) NOT NULL DEFAULT 'active',
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     UNIQUE KEY uq_code (code),
-    FOREIGN KEY (app_code) REFERENCES `app` (app_code)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='平台模型渠道';
+    CHECK (route_kind IN ('official','relay')),
+    CHECK (status IN ('active','disabled'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='平台模型渠道（一家上游多模型）';
 
+-- 规格 = 渠道下的一个对外模型路由。public_model 对外/计价，upstream_model 调上游时使用
+-- （模型映射，默认同名）。同一模型可挂多个渠道，由 internal/scheduler 按
+-- priority（小者优先）/weight/健康冷却选路；健康字段只由调度模块维护。
 CREATE TABLE `channel_spec` (
     id BIGINT NOT NULL AUTO_INCREMENT,
     `channel_id` BIGINT NOT NULL,
+    `app_code` VARCHAR(64) NOT NULL DEFAULT 'image',
     `spec_code` VARCHAR(64) NOT NULL,
-    `model` VARCHAR(120) NOT NULL,
+    `public_model` VARCHAR(160) NOT NULL,
+    `upstream_model` VARCHAR(160) NOT NULL,
     `meter_unit` VARCHAR(32) NOT NULL,
-    `cost` BIGINT NOT NULL,
-    `cost_unit` VARCHAR(24) NOT NULL,
-    `default_supply` BIGINT NOT NULL,
-    `default_retail` BIGINT NOT NULL,
-    `max_quantity` INT NOT NULL,
+    `cost` BIGINT NOT NULL DEFAULT 0,
+    `cost_unit` VARCHAR(24) NOT NULL DEFAULT 'points',
+    `default_supply` BIGINT NOT NULL DEFAULT 0,
+    `default_retail` BIGINT NOT NULL DEFAULT 0,
+    `max_quantity` INT NOT NULL DEFAULT 1,
+    `billing_mode` VARCHAR(16) NOT NULL DEFAULT 'usage',
+    `price_json` JSON NULL,
+    `supply_price_json` JSON NULL,
+    `priority` INT NOT NULL DEFAULT 100,
+    `weight` INT NOT NULL DEFAULT 1,
+    `health_status` VARCHAR(16) NOT NULL DEFAULT 'healthy',
+    `consecutive_failures` INT NOT NULL DEFAULT 0,
+    `cooldown_until` DATETIME(6) NULL,
+    `last_success_at` DATETIME(6) NULL,
+    `last_failure_at` DATETIME(6) NULL,
     `status` VARCHAR(16) NOT NULL DEFAULT 'active',
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     UNIQUE KEY uq_channel_id_spec_code (channel_id,spec_code),
     UNIQUE KEY uq_channel_id_id (channel_id,id),
+    KEY idx_route (app_code,public_model,status,priority),
     FOREIGN KEY (channel_id) REFERENCES `channel` (id),
-    CHECK (cost >= 0 AND default_supply >= 0 AND default_retail >= 0 AND max_quantity > 0)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='模型规格、单位和价格';
+    FOREIGN KEY (app_code) REFERENCES `app` (app_code),
+    CHECK (cost >= 0 AND default_supply >= 0 AND default_retail >= 0 AND max_quantity > 0),
+    CHECK (status IN ('active','disabled') AND weight > 0 AND priority >= 0 AND consecutive_failures >= 0),
+    CHECK (health_status IN ('healthy','unhealthy','cooldown')),
+    CHECK (billing_mode IN ('usage','per_request'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='模型规格：对外名/上游名映射、单位和价格；billing_mode usage=按量(price_json零售/supply_price_json供货，输入/输出/缓存/思考/工具每1k单价)，per_request=按次(default_supply/default_retail每次积分)，生图按张';
 
 CREATE TABLE `price_rule` (
     id BIGINT NOT NULL AUTO_INCREMENT,
@@ -139,6 +163,21 @@ CREATE TABLE `consumption_log` (
     `call_key` VARCHAR(64) NOT NULL,
     `channel_id` BIGINT NOT NULL,
     `spec_id` BIGINT NOT NULL,
+    `api_key_id` BIGINT NULL,
+    `app_code` VARCHAR(64) NOT NULL DEFAULT '',
+    `public_model` VARCHAR(160) NOT NULL DEFAULT '',
+    `upstream_model` VARCHAR(160) NOT NULL DEFAULT '',
+    `billing_mode` VARCHAR(16) NOT NULL DEFAULT 'per_request',
+    `request_id` VARCHAR(64) NOT NULL DEFAULT '',
+    `route_attempts` JSON NULL,
+    `input_tokens` BIGINT NOT NULL DEFAULT 0,
+    `output_tokens` BIGINT NOT NULL DEFAULT 0,
+    `cache_tokens` BIGINT NOT NULL DEFAULT 0,
+    `thinking_tokens` BIGINT NOT NULL DEFAULT 0,
+    `tool_tokens` BIGINT NOT NULL DEFAULT 0,
+    `quantity` INT NOT NULL DEFAULT 0,
+    `duration_ms` BIGINT NOT NULL DEFAULT 0,
+    `finished_at` DATETIME(6) NULL,
     `upstream_request_no` VARCHAR(128) NOT NULL,
     `upstream_task_id` VARCHAR(160) NULL,
     `price_snapshot` JSON NOT NULL,
@@ -158,11 +197,18 @@ CREATE TABLE `consumption_log` (
     UNIQUE KEY uq_tenant_id_user_id_id (tenant_id,user_id,id),
     UNIQUE KEY uq_tenant_id_id (tenant_id,id),
     KEY idx_channel_id_upstream_task_id (channel_id,upstream_task_id),
+    KEY idx_call_tenant_time (tenant_id,created_at,id),
+    KEY idx_call_time (created_at,id),
+    KEY idx_call_tenant_user_time (tenant_id,user_id,created_at,id),
+    KEY idx_call_model_time (public_model,created_at,id),
+    KEY idx_call_status_time (run_status,created_at,id),
+    KEY idx_call_api_key_time (api_key_id,created_at,id),
+    KEY idx_call_channel_time (channel_id,created_at,id),
     FOREIGN KEY (tenant_id,user_id,task_id) REFERENCES `ai_task` (tenant_id,user_id,id),
     FOREIGN KEY (channel_id,spec_id) REFERENCES `channel_spec` (channel_id,id),
     CHECK (tenant_reserved >= 0 AND user_reserved >= 0 AND tenant_actual BETWEEN 0 AND tenant_reserved AND user_actual BETWEEN 0 AND user_reserved),
     CHECK (billing_status IN ('reserved','settled','released'))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='每个付费步骤的双边积分消费单';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='调用明细兼双边积分消费单：一次调用一行，含实际渠道/计费模式/用量/耗时/请求ID';
 
 CREATE TABLE `point_log` (
     id BIGINT NOT NULL AUTO_INCREMENT,
@@ -301,4 +347,4 @@ CREATE TABLE `image_result` (
     CHECK (output_index >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='生图结果';
 
-INSERT INTO app (app_code, name, handler) VALUES ('image', '生图', 'image');
+INSERT INTO app (app_code, name, handler) VALUES ('image', '生图', 'image'), ('chat', '对话', 'chat');

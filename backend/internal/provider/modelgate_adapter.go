@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"time"
 
 	"agiadmin/backend/internal/modelgate"
+	"agiadmin/backend/internal/modelhub"
 )
 
 type ModelGateAdapter struct{ vendor modelgate.Vendor }
@@ -17,7 +17,7 @@ func NewModelGateAdapter(vendor string) ModelGateAdapter {
 }
 func (a ModelGateAdapter) Type() string { return string(a.vendor) }
 func (a ModelGateAdapter) Generate(ctx context.Context, req Request) (Result, error) {
-	p, err := modelgate.New(modelgate.Config{Vendor: a.vendor, BaseURL: req.Endpoint, APIKey: os.Getenv(req.SecretRef), Timeout: 5 * time.Minute})
+	p, err := modelgate.New(modelgate.Config{Vendor: a.vendor, BaseURL: req.Endpoint, APIKey: modelhub.ResolveSecret(req.SecretRef), Timeout: 5 * time.Minute})
 	if err != nil {
 		return Result{}, err
 	}

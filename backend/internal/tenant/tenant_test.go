@@ -26,3 +26,39 @@ func TestIsPlatformHost(t *testing.T) {
 		})
 	}
 }
+
+func TestIsLocalPlatformHost(t *testing.T) {
+	for host, want := range map[string]bool{
+		"localhost": true, "127.0.0.1": true, "::1": true, "[::1]": true,
+		"LOCALHOST.": true, "saas.example.com": false, "demo.localhost": false,
+	} {
+		if got := IsLocalPlatformHost(host); got != want {
+			t.Errorf("IsLocalPlatformHost(%q) = %t, want %t", host, got, want)
+		}
+	}
+}
+
+func TestNormalizeCustomHost(t *testing.T) {
+	valid := map[string]string{
+		"Shop.Example.COM.": "shop.example.com",
+		"a.b.example.com":   "a.b.example.com",
+	}
+	for in, want := range valid {
+		got, err := NormalizeCustomHost("saas.example.com", in)
+		if err != nil || got != want {
+			t.Errorf("NormalizeCustomHost(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{
+		"", "localhost", "x.localhost", "saas.example.com", "demo.saas.example.com",
+		"https://shop.example.com", "shop.example.com:8080", "shop_example.com",
+		"-shop.example.com", "shop..example.com", "1.2.3.4", "nodot",
+	} {
+		if _, err := NormalizeCustomHost("saas.example.com", in); err == nil {
+			t.Errorf("NormalizeCustomHost(%q) unexpectedly valid", in)
+		}
+	}
+	if got := PlatformSubdomainHost("SaaS.Example.com.", "demo"); got != "demo.saas.example.com" {
+		t.Errorf("PlatformSubdomainHost = %q", got)
+	}
+}

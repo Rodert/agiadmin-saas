@@ -20,17 +20,23 @@ CREATE TABLE `tenant` (
 CREATE TABLE `tenant_domain` (
     id BIGINT NOT NULL AUTO_INCREMENT,
     `tenant_id` BIGINT NOT NULL,
+    `kind` VARCHAR(24) NOT NULL DEFAULT 'custom',
     `normalized_host` VARCHAR(253) NOT NULL,
     `status` VARCHAR(16) NOT NULL DEFAULT 'pending',
     `verified_at` DATETIME(6) NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     UNIQUE KEY uq_normalized_host (normalized_host),
     UNIQUE KEY uq_tenant_id_id (tenant_id,id),
+    KEY idx_tenant_id_status (tenant_id,status),
     FOREIGN KEY (tenant_id) REFERENCES `tenant` (id),
     CHECK (normalized_host = LOWER(normalized_host)),
-    CHECK (status <> 'active' OR verified_at IS NOT NULL)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='租户域名路由';
+    CHECK (kind IN ('platform_subdomain','custom')),
+    CHECK (status IN ('pending','active')),
+    CHECK (status <> 'active' OR verified_at IS NOT NULL),
+    CHECK (kind <> 'platform_subdomain' OR status = 'active')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs COMMENT='租户域名路由：平台子域名直接生效，自定义域名 TXT 验证后生效，host 全局唯一防抢占';
 
 CREATE TABLE `domain_verification` (
     id BIGINT NOT NULL AUTO_INCREMENT,

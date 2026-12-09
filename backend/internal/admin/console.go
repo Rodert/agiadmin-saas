@@ -38,11 +38,13 @@ func Dashboard(ctx context.Context, db *gorm.DB, site int64) (Overview, error) {
 }
 
 type TenantRow struct {
-	ID      int64  `json:"id,string"`
-	SN      string `json:"sn"`
-	Name    string `json:"name"`
-	Status  string `json:"status"`
-	Granted bool   `json:"image_granted"`
+	ID           int64  `json:"id,string"`
+	SN           string `json:"sn"`
+	Name         string `json:"name"`
+	Status       string `json:"status"`
+	Granted      bool   `json:"image_granted"`
+	DomainStatus string `json:"domain_status"` // active | pending | unbound
+	PrimaryHost  string `json:"primary_host"`  // "" when no active domain is bound
 }
 type AccountRow struct {
 	ID        int64  `json:"id,string"`
@@ -72,7 +74,13 @@ func Tenants(ctx context.Context, db *gorm.DB, search string, number int) (Page[
 	if search != "" {
 		q = q.Where("INSTR(t.sn,?)>0 OR INSTR(t.name,?)>0", search, search)
 	}
-	return page[TenantRow](q, "t.id,t.sn,t.name,t.status,COALESCE(a.granted,0) AS granted", "t.id DESC", number)
+	return page[TenantRow](q, `t.id,t.sn,t.name,t.status,COALESCE(a.granted,0) AS granted,
+ CASE WHEN EXISTS (SELECT 1 FROM tenant_domain d WHERE d.tenant_id=t.id AND d.status='active') THEN 'active'
+      WHEN EXISTS (SELECT 1 FROM tenant_domain d WHERE d.tenant_id=t.id AND d.status='pending') THEN 'pending'
+      ELSE 'unbound' END AS domain_status,
+ COALESCE((SELECT d.normalized_host FROM tenant_domain d WHERE d.id=t.primary_domain_id AND d.status='active'),
+          (SELECT d.normalized_host FROM tenant_domain d WHERE d.tenant_id=t.id AND d.status='active' ORDER BY d.id LIMIT 1),
+          '') AS primary_host`, "t.id DESC", number)
 }
 
 func administrators(db *gorm.DB, site int64) *gorm.DB {

@@ -22,6 +22,7 @@ type FinalizeInput struct {
 	TenantActual string
 	UserActual   string
 	Usage        json.RawMessage
+	Quantity     int // delivered units (images) for the call detail row
 	Reason       string
 }
 
@@ -160,8 +161,11 @@ func FinalizeTx(ctx context.Context, tx *gorm.DB, consumptionID int64, in Finali
 	if len(usage) == 0 || !json.Valid(usage) {
 		usage = json.RawMessage(`{}`)
 	}
-	if err := tx.Exec(`UPDATE consumption_log SET tenant_actual=?,user_actual=?,usage_snapshot=?,run_status=?,billing_status=? WHERE id=?`,
-		tenantActual, userActual, usage, status, map[bool]string{true: "settled", false: "released"}[in.Success], row.ID).Error; err != nil {
+	if err := tx.Exec(`UPDATE consumption_log SET tenant_actual=?,user_actual=?,usage_snapshot=?,run_status=?,billing_status=?,
+	 quantity=IF(?>0,?,quantity),finished_at=UTC_TIMESTAMP(6),
+	 duration_ms=TIMESTAMPDIFF(MICROSECOND,created_at,UTC_TIMESTAMP(6)) DIV 1000 WHERE id=?`,
+		tenantActual, userActual, usage, status, map[bool]string{true: "settled", false: "released"}[in.Success],
+		in.Quantity, in.Quantity, row.ID).Error; err != nil {
 		return err
 	}
 	var consumptions []struct {

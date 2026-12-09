@@ -18,8 +18,35 @@ const confirmPassword = ref('')
 const error = ref('')
 const supported = ['platform', 'tenant'].includes(entry)
 const areaName = entry === 'platform' ? '平台后台' : '租户后台'
-const flatItems = computed(() => (session.value?.items || []).flatMap(item => item.children?.length ? item.children : [item]))
-const selected = computed(() => flatItems.value.find(item => route.path === base + '/' + item.key))
+// Pages owned by the frontend navigation until the backend menu seed
+// carries them: 域名管理 in the platform business group, 调用明细 in the
+// log group of both scopes. Deduped once the seed includes them.
+function withSynthetic(items, { key, label, anchors, permissions }) {
+  const flat = items.flatMap(item => item.children?.length ? item.children : [item])
+  if (flat.some(item => item.key === key)) return items
+  if (!session.value.permissions?.some(p => permissions.includes(p))) return items
+  const entryItem = { key, label }
+  const group = items.find(item => item.children?.some(child => anchors.includes(child.key)))
+  if (group) return items.map(item => item === group ? { ...item, children: [...item.children, entryItem] } : item)
+  return [...items, entryItem]
+}
+const menuItems = computed(() => {
+  let items = session.value?.items || []
+  if (!session.value) return items
+  if (entry === 'platform') {
+    items = withSynthetic(items, { key: 'domains', label: '域名管理', anchors: ['tenants', 'commerce'], permissions: ['domains', 'tenants'] })
+  }
+  items = withSynthetic(items, {
+    key: 'call-logs', label: '调用明细',
+    anchors: ['operation-logs', 'login-logs', 'online-users', 'monitor'],
+    permissions: ['call-logs', 'operation-logs', 'commerce', 'tenants', 'users'],
+  })
+  return items
+})
+const flatItems = computed(() => menuItems.value.flatMap(item => item.children?.length ? item.children : [item]))
+const selected = computed(() => flatItems.value.find(item => route.path === base + '/' + item.key)
+  || (entry === 'platform' && route.path === base + '/domains' ? { key: 'domains', label: '域名管理' } : undefined)
+  || (route.path === base + '/call-logs' ? { key: 'call-logs', label: '调用明细' } : undefined))
 
 watch([session, () => route.path], () => {
   if (session.value && [base, base + '/'].includes(route.path)) {
@@ -69,7 +96,7 @@ function enterTenant() {
 <template>
   <UserApp v-if="route.path.endsWith('/app')" />
   <AdminLayout v-else-if="session" :name="site.name" :area="areaName" :account="session.account"
-    :items="session.items" :base="base" :title="selected?.label || '页面不可用'" @logout="signOut">
+    :items="menuItems" :base="base" :title="selected?.label || '页面不可用'" @logout="signOut">
     <RouterView v-if="selected" :key="selected.key" :scope="entry" @brand-updated="name => site.name = name" />
     <div v-else class="panel">请从菜单选择当前账号可访问的页面。</div>
   </AdminLayout>

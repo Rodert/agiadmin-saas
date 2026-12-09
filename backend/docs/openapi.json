@@ -5070,8 +5070,10 @@
           }
         },
         "x-route-scopes": [
-          "tenant"
-        ]
+          "tenant",
+          "platform"
+        ],
+        "description": "支付回调：租户域名上意图租户须与域名租户一致；平台域名上以意图租户为准。"
       },
       "post": {
         "summary": "POST /v1/payment/notify",
@@ -5093,8 +5095,10 @@
           }
         },
         "x-route-scopes": [
-          "tenant"
-        ]
+          "tenant",
+          "platform"
+        ],
+        "description": "支付回调：租户域名上意图租户须与域名租户一致；平台域名上以意图租户为准。"
       }
     },
     "/v1/recharge/packages": {
@@ -5150,9 +5154,16 @@
     "/v1/admin/domains/{id}/verify": {
       "post": {
         "summary": "POST /v1/admin/domains/{id}/verify",
+        "description": "验证自定义域名 TXT（或 manual_confirm 平台管理员人工确认），成功后 active。",
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "204": {
+            "description": "No Content"
           },
           "400": {
             "description": "Invalid input"
@@ -5163,8 +5174,14 @@
           "403": {
             "description": "Forbidden"
           },
+          "404": {
+            "description": "Not found"
+          },
           "409": {
             "description": "Conflict"
+          },
+          "502": {
+            "description": "Upstream error"
           }
         },
         "parameters": [
@@ -5383,11 +5400,18 @@
       }
     },
     "/v1/admin/tenants/{tenant}/domains": {
-      "post": {
-        "summary": "POST /v1/admin/tenants/{tenant}/domains",
+      "get": {
+        "summary": "GET /v1/admin/tenants/{tenant}/domains",
+        "description": "列出租户域名：id/kind(platform_subdomain|custom)/host/status/is_primary，pending 自定义域名含 txt_record/txt_value。",
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "204": {
+            "description": "No Content"
           },
           "400": {
             "description": "Invalid input"
@@ -5398,8 +5422,60 @@
           "403": {
             "description": "Forbidden"
           },
+          "404": {
+            "description": "Not found"
+          },
           "409": {
             "description": "Conflict"
+          },
+          "502": {
+            "description": "Upstream error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-route-scopes": [
+          "platform"
+        ]
+      },
+      "post": {
+        "summary": "POST /v1/admin/tenants/{tenant}/domains",
+        "description": "绑定域名 {kind,host?}：platform_subdomain 自动生成 sn.PLATFORM_HOST 并直接 active；custom 返回 pending 与 txt_record/txt_value。host 全局唯一，重复 409 domain_taken。",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "502": {
+            "description": "Upstream error"
           }
         },
         "parameters": [
@@ -5714,6 +5790,276 @@
           "tenant"
         ]
       }
+    },
+    "/v1/admin/domains/{id}": {
+      "delete": {
+        "summary": "DELETE /v1/admin/domains/{id}",
+        "description": "删除域名绑定，主域名自动改绑其他 active 域名。",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "502": {
+            "description": "Upstream error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-route-scopes": [
+          "platform"
+        ]
+      }
+    },
+    "/v1/admin/channels/{id}/fetch-models": {
+      "post": {
+        "summary": "POST /v1/admin/channels/{id}/fetch-models",
+        "description": "用渠道 endpoint+secret 拉上游 GET /v1/models（openai/grok/deepseek Bearer，claude x-api-key+anthropic-version），返回 {models:[{id,display_name,owned_by}],model_ids,count}。可传 {endpoint,provider_type,secret} 覆盖未保存值。",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "502": {
+            "description": "Upstream error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-route-scopes": [
+          "platform"
+        ]
+      }
+    },
+    "/v1/admin/channels/{id}/import-models": {
+      "post": {
+        "summary": "POST /v1/admin/channels/{id}/import-models",
+        "description": "批量导入模型 {models:[{model(对外),upstream_model?,app_code?,meter_unit?,billing_mode?,default_supply,default_retail,price_json?,supply_price_json?,priority?,weight?,...}]}。同模型可挂多渠道调度，不冲突；同渠道重导入更新。返回 {items,count}。",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "502": {
+            "description": "Upstream error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-route-scopes": [
+          "platform"
+        ]
+      }
+    },
+    "/v1/admin/channels/{id}/test": {
+      "post": {
+        "summary": "POST /v1/admin/channels/{id}/test",
+        "description": "渠道连通测试，返回 {ok,model_count,latency_ms,error?,status?}。",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "502": {
+            "description": "Upstream error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-route-scopes": [
+          "platform"
+        ]
+      }
+    },
+    "/v1/admin/call-logs": {
+      "get": {
+        "summary": "GET /v1/admin/call-logs",
+        "description": "调用明细分页：page/page_size，筛选 from/to/tenant_id(仅平台)/user_id/api_key_id|key_id/model/channel_id/status/app_code。租户后台只看自己。返回 {items,total,page,page_size}，items 含时间/租户/用户/API Key/模型/实际渠道/计费模式/用量/供货零售积分/状态/耗时/请求ID。",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "502": {
+            "description": "Upstream error"
+          }
+        },
+        "x-route-scopes": [
+          "platform",
+          "tenant"
+        ]
+      }
+    },
+    "/v1/admin/call-logs/options": {
+      "get": {
+        "summary": "GET /v1/admin/call-logs/options",
+        "description": "调用明细筛选下拉数据 ?q=&tenant_id=：{tenants,users,api_keys,models,channels}，可搜索；租户后台只返回自己范围。",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "502": {
+            "description": "Upstream error"
+          }
+        },
+        "x-route-scopes": [
+          "platform",
+          "tenant"
+        ]
+      }
     }
   },
   "components": {
@@ -5948,6 +6294,17 @@
           },
           "image_granted": {
             "type": "boolean"
+          },
+          "domain_status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending",
+              "unbound"
+            ]
+          },
+          "primary_host": {
+            "type": "string"
           }
         },
         "required": [
@@ -6310,9 +6667,6 @@
           "code": {
             "type": "string"
           },
-          "app_code": {
-            "type": "string"
-          },
           "provider_type": {
             "type": "string"
           },
@@ -6324,6 +6678,28 @@
           },
           "secret_configured": {
             "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "string"
+          },
+          "route_kind": {
+            "type": "string",
+            "enum": [
+              "official",
+              "relay"
+            ]
+          },
+          "has_secret": {
+            "type": "boolean"
+          },
+          "secret_masked": {
+            "type": "string"
+          },
+          "model_count": {
+            "type": "integer"
           }
         },
         "required": [
@@ -6357,6 +6733,23 @@
           },
           "status": {
             "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "string"
+          },
+          "route_kind": {
+            "type": "string",
+            "enum": [
+              "official",
+              "relay"
+            ]
+          },
+          "secret": {
+            "type": "string",
+            "description": "上游 Key，留空保留旧值；永不回显"
           }
         },
         "required": [
@@ -6405,6 +6798,52 @@
           },
           "status": {
             "type": "string"
+          },
+          "app_code": {
+            "type": "string"
+          },
+          "capability": {
+            "type": "string"
+          },
+          "public_model": {
+            "type": "string"
+          },
+          "upstream_model": {
+            "type": "string"
+          },
+          "billing_mode": {
+            "type": "string",
+            "enum": [
+              "usage",
+              "per_request"
+            ]
+          },
+          "price_json": {
+            "type": "string"
+          },
+          "supply_price_json": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "weight": {
+            "type": "integer"
+          },
+          "health_status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "unhealthy",
+              "cooldown"
+            ]
+          },
+          "consecutive_failures": {
+            "type": "integer"
+          },
+          "cooldown_until": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -6451,6 +6890,41 @@
           },
           "status": {
             "type": "string"
+          },
+          "public_model": {
+            "type": "string"
+          },
+          "upstream_model": {
+            "type": "string"
+          },
+          "app_code": {
+            "type": "string"
+          },
+          "capability": {
+            "type": "string"
+          },
+          "billing_mode": {
+            "type": "string",
+            "enum": [
+              "usage",
+              "per_request"
+            ]
+          },
+          "price_json": {
+            "type": "object",
+            "description": "usage 零售单价/1k：input/output/cache/thinking/tool"
+          },
+          "supply_price_json": {
+            "type": "object",
+            "description": "usage 供货单价/1k"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "小者优先，默认100"
+          },
+          "weight": {
+            "type": "integer",
+            "description": "同级权重，默认1"
           }
         },
         "required": [

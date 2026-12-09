@@ -18,7 +18,7 @@ import (
 
 	"agiadmin/backend/internal/config"
 	"agiadmin/backend/internal/identity"
-	"agiadmin/backend/internal/provider"
+	"agiadmin/backend/internal/modelhub"
 	"agiadmin/backend/internal/system"
 	"agiadmin/backend/internal/task"
 	"agiadmin/backend/internal/tenant"
@@ -149,11 +149,21 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		code, msg = 404, "not_found"
 	case errors.Is(err, identity.ErrInvalid):
 		code, msg = 401, "invalid_credentials"
+	case errors.Is(err, tenant.ErrDomainTaken):
+		code, msg = 409, "domain_taken"
+	case errors.Is(err, tenant.ErrDomainNotBound):
+		code, msg = 403, "domain_not_bound"
+	case errors.Is(err, modelhub.ErrSecretMissing):
+		code, msg = 400, "channel_secret_missing"
+	case errors.Is(err, modelhub.ErrUpstream):
+		code, msg = 502, "upstream_error"
+	case errors.Is(err, modelhub.ErrUpstreamUnreach):
+		code, msg = 502, "upstream_unreachable"
 	case errors.Is(err, billing.ErrConflict), errors.Is(err, tenant.ErrAssigned), errors.Is(err, admin.ErrSelf):
 		code, msg = 409, "conflict"
 	case errors.Is(err, billing.ErrInsufficientBalance):
 		code, msg = 409, "insufficient_points"
-	case errors.Is(err, provider.ErrInput):
+	case errors.Is(err, modelhub.ErrInput), errors.Is(err, tenant.ErrInvalidDomain):
 		code, msg = 400, "invalid_input"
 	case errors.Is(err, app.ErrImageNotGranted):
 		code, msg = 403, "image_access_required"

@@ -243,8 +243,8 @@ func TestOperatingRules(t *testing.T) {
 		must(t, e)
 		return id
 	}
-	channel := insert("INSERT INTO channel (code,app_code,provider_type,endpoint,secret_ref) VALUES (?,'image','test','local','test')", tag)
-	spec := insert("INSERT INTO channel_spec (channel_id,spec_code,model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity) VALUES (?,'one','M','call',1,'points',3,5,4)", channel)
+	channel := insert("INSERT INTO channel (code,provider_type,endpoint,secret_ref) VALUES (?,'test','local','test')", tag)
+	spec := insert("INSERT INTO channel_spec (channel_id,app_code,spec_code,public_model,upstream_model,meter_unit,cost,cost_unit,default_supply,default_retail,max_quantity,billing_mode) VALUES (?,'image','one','M','M','call',1,'points',3,5,4,'per_request')", channel)
 	path := fmt.Sprintf("/v1/admin/image-prices/%d", spec)
 	call("PUT", ph, path, `{"supply_points":"4","retail_points":"8"}`, account, "", 204)
 	call("PUT", ah, path, `{"supply_points":"1","retail_points":"1"}`, "owner", "", 400)

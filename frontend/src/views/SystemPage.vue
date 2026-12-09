@@ -7,10 +7,6 @@ import { can, management, refreshAccess } from '../admin'
 const props = defineProps({ module: { type: String, required: true }, scope: String })
 
 const definitions = {
-  channels: {
-    resource: 'channels', title: '模型渠道', columns: [{ prop: 'code', label: '渠道编码', width: 150 }, { prop: 'app_code', label: '应用', width: 100 }, { prop: 'provider_type', label: 'Provider', width: 140 }, { prop: 'endpoint', label: '地址' }, { prop: 'statusLabel', label: '状态', width: 80 }],
-    fields: [['code', '渠道编码'], ['app_code', '应用编码'], ['provider_type', 'Provider 类型'], ['endpoint', '接口地址'], ['secret_ref', '密钥引用'], ['status', '状态', 'select', ['active', 'disabled']]],
-  },
   roles: {
     resource: 'system/roles', title: '角色管理', columns: [
       { prop: 'code', label: '编码', width: 130 }, { prop: 'name', label: '名称', width: 150 },

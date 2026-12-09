@@ -16,6 +16,7 @@ import (
 
 	"agiadmin/backend/internal/billing"
 	"agiadmin/backend/internal/identity"
+	"agiadmin/backend/internal/modelhub"
 	"agiadmin/backend/payment"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -94,7 +95,12 @@ func (s *server) listModels(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.rows(w, r, `SELECT s.id,s.spec_code,s.model,s.capability,c.vendor,c.provider_type,c.route_kind,s.default_retail,s.price_json,s.max_quantity FROM channel_spec s JOIN channel c ON c.id=s.channel_id WHERE s.status='active' AND c.status='active' ORDER BY c.vendor,s.model`)
+	models, err := modelhub.ListAvailableModels(r.Context(), s.db)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, 200, models)
 }
 func (s *server) listPackages(w http.ResponseWriter, r *http.Request) {
 	s.rows(w, r, `SELECT id,package_code,price_minor,grant_points,status FROM recharge_package WHERE tenant_id=? AND status='active' ORDER BY price_minor`, site(r).ID)
@@ -207,7 +213,20 @@ func (s *server) listOrders(w http.ResponseWriter, r *http.Request) {
 	}
 	s.rows(w, r, `SELECT order_no,'recharge' AS order_type,amount_minor,state,created_at FROM recharge_order WHERE tenant_id=? AND user_id=? UNION ALL SELECT order_no,'membership',amount_minor,state,created_at FROM membership_order WHERE tenant_id=? AND user_id=? ORDER BY created_at DESC LIMIT 100`, user.TenantID, user.ID, user.TenantID, user.ID)
 }
+
+// paymentNotify runs on a tenant domain: the payment intent's tenant must
+// match the domain tenant, otherwise the callback is rejected.
 func (s *server) paymentNotify(w http.ResponseWriter, r *http.Request) {
+	s.paymentNotifyForTenant(w, r, site(r).ID)
+}
+
+// paymentNotifyPlatform runs on the platform host (the configured notify
+// URL); the tenant comes from the verified payment intent itself.
+func (s *server) paymentNotifyPlatform(w http.ResponseWriter, r *http.Request) {
+	s.paymentNotifyForTenant(w, r, 0)
+}
+
+func (s *server) paymentNotifyForTenant(w http.ResponseWriter, r *http.Request, tenantID int64) {
 	if err := r.ParseForm(); err != nil {
 		w.WriteHeader(400)
 		return
@@ -242,7 +261,7 @@ func (s *server) paymentNotify(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.Unmarshal(body, &payload)
 	}
-	if err := svc.HandleNotify(r.Context(), form); err != nil {
+	if err := svc.HandleNotifyForTenant(r.Context(), tenantID, form); err != nil {
 		s.log.Warn("payment_notify_failed", "error", err)
 		w.WriteHeader(400)
 		fmt.Fprint(w, "fail")

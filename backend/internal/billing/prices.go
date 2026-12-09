@@ -4,9 +4,12 @@ import (
 	"context"
 	"regexp"
 
+	"agiadmin/backend/internal/modelhub"
 	"gorm.io/gorm"
 )
 
+// Image prices come from the model hub (deduplicated per public model);
+// this package only owns the price_rule overrides.
 type ImagePrice struct {
 	SpecID   int64  `json:"spec_id"`
 	Model    string `json:"model"`
@@ -14,17 +17,17 @@ type ImagePrice struct {
 	Retail   string `json:"retail_points"`
 }
 
-const activeSpecs = ` FROM channel_spec s JOIN channel c ON c.id=s.channel_id
- LEFT JOIN price_rule p ON p.scope='platform' AND p.scope_id=0 AND p.spec_id=s.id AND p.price_kind='retail'
- LEFT JOIN price_rule t ON t.scope='tenant' AND t.scope_id=? AND t.spec_id=s.id AND t.price_kind='retail'`
-const activeImages = ` WHERE c.app_code='image' AND c.status='active' AND s.status='active' ORDER BY s.model,s.id`
-const quoteColumns = `SELECT s.id AS spec_id,s.model,s.spec_code,COALESCE(t.value,p.value,s.default_retail) AS retail`
-
-// Prices are for one generation using this model/spec. Output count is metadata.
+// Prices are per generated image.
 func ImagePrices(ctx context.Context, db *gorm.DB, tenantID int64) ([]ImagePrice, error) {
-	prices := []ImagePrice{}
-	err := db.WithContext(ctx).Raw(quoteColumns+activeSpecs+activeImages, tenantID).Scan(&prices).Error
-	return prices, err
+	models, err := modelhub.ListImageModels(ctx, db, tenantID, false)
+	if err != nil {
+		return nil, err
+	}
+	prices := make([]ImagePrice, 0, len(models))
+	for _, model := range models {
+		prices = append(prices, ImagePrice{SpecID: model.SpecID, Model: model.Model, SpecCode: model.SpecCode, Retail: model.Retail})
+	}
+	return prices, nil
 }
 
 type AdminImagePrice struct {
@@ -36,14 +39,18 @@ type AdminImagePrice struct {
 }
 
 func AdminImagePrices(ctx context.Context, db *gorm.DB, scopeID int64) ([]AdminImagePrice, error) {
-	query := quoteColumns + activeSpecs
-	if scopeID == 0 {
-		query = quoteColumns + ",COALESCE(sp.value,s.default_supply) AS supply" + activeSpecs +
-			` LEFT JOIN price_rule sp ON sp.scope='platform' AND sp.scope_id=0 AND sp.spec_id=s.id AND sp.price_kind='supply'`
+	models, err := modelhub.ListImageModels(ctx, db, scopeID, scopeID == 0)
+	if err != nil {
+		return nil, err
 	}
-	prices := []AdminImagePrice{}
-	err := db.WithContext(ctx).Raw(query+activeImages, scopeID).Scan(&prices).Error
-	return prices, err
+	prices := make([]AdminImagePrice, 0, len(models))
+	for _, model := range models {
+		prices = append(prices, AdminImagePrice{
+			SpecID: model.SpecID, Model: model.Model, SpecCode: model.SpecCode,
+			Retail: model.Retail, Supply: model.Supply,
+		})
+	}
+	return prices, nil
 }
 
 var points = regexp.MustCompile("^[0-9]{1,16}([.][0-9]{1,4})?$")
@@ -61,13 +68,11 @@ func SetImagePrice(ctx context.Context, db *gorm.DB, scope, specID int64, settin
 		return ErrInput
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var id int64
-		result := tx.Raw(`SELECT s.id FROM channel_spec s JOIN channel c ON c.id=s.channel_id
- WHERE s.id=? AND c.app_code='image' FOR UPDATE`, specID).Scan(&id)
-		if result.Error != nil {
-			return result.Error
+		isImage, err := modelhub.IsImageSpec(ctx, tx, specID)
+		if err != nil {
+			return err
 		}
-		if result.RowsAffected == 0 {
+		if !isImage {
 			return gorm.ErrRecordNotFound
 		}
 		scopeType := "tenant"
