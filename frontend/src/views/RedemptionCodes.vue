@@ -17,7 +17,6 @@ const error = ref('')
 const message = ref('')
 const busy = ref(false)
 const filters = ref({ tenantId: '', status: '', issuerType: '', code: '', from: '', to: '' })
-const genTenantId = ref('')
 const codePoints = ref('100')
 const codeCount = ref('10')
 const codes = ref([])
@@ -56,14 +55,13 @@ function reset() {
   search()
 }
 
-// 兑换码必须归属租户：平台后台必选租户，租户后台自动归属本租户。
+// 兑换码只由租户自己生成管理；平台后台只查询/作废总控。
 async function makeCodes() {
-  if (platform.value && !genTenantId.value) { message.value = '请先选择租户。'; return }
   busy.value = true
   message.value = ''
   try {
     const result = await management('redemption-batches', 'POST',
-      { tenant_id: Number(genTenantId.value), points: codePoints.value, count: Number(codeCount.value), name: 'batch' })
+      { points: codePoints.value, count: Number(codeCount.value), name: 'batch' })
     codes.value = result.codes || []
     message.value = '兑换码已生成，明文只显示这一次，请复制保存。'
     search()
@@ -89,18 +87,18 @@ onMounted(load)
 <template>
   <section class="panel">
     <h2>兑换码管理</h2>
+    <p v-if="platform">兑换码由各租户自己生成管理，平台后台只做查询与作废总控。</p>
+    <template v-else>
     <div class="form-grid">
-      <label v-if="platform">生成租户（必选）
-        <TenantSelect v-model="genTenantId" placeholder="请选择租户（必选）" />
-      </label>
       <label>面额积分<ElInput v-model="codePoints" inputmode="decimal" /></label>
       <label>数量<ElInput v-model="codeCount" inputmode="numeric" /></label>
     </div>
     <div class="actions">
-      <ElButton type="primary" :loading="busy" :disabled="platform && !genTenantId" @click="makeCodes">生成兑换码</ElButton>
+      <ElButton type="primary" :loading="busy" @click="makeCodes">生成兑换码</ElButton>
       <ElButton v-if="codes.length" @click="copyCodes">复制兑换码</ElButton>
     </div>
     <pre v-if="codes.length">{{ codes.join('\n') }}</pre>
+    </template>
 
     <form class="filters" @submit.prevent="search">
       <label v-if="platform">租户

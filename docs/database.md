@@ -5,7 +5,7 @@
 
 ## 新增
 `tenant_annual_fee`（年费）、`supply_purchase`（供货采购凭证）、`finance_adjustment`（内部财务调整）、
-`redemption_batch`/`redemption_code`（兑换码双发放方）、`api_key`、`chat_conversation`/`chat_message`（对话与用量）、
+`redemption_batch`/`redemption_code`（兑换码租户自生成）、`api_key`、`chat_conversation`/`chat_message`（对话与用量）、
 `tenant_storage_config`（保留/配额）、`content_access_log`（平台审查审计）、`payment_outbox`（回调补偿）、`job_attempt`（作业尝试）。
 
 ## 删除

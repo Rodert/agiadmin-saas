@@ -10,6 +10,7 @@ import (
 
 	"agiadmin/backend/internal/billing"
 	"agiadmin/backend/internal/modelhub"
+	"agiadmin/backend/internal/system"
 	"agiadmin/backend/internal/task"
 	"agiadmin/backend/payment"
 	"gorm.io/gorm"
@@ -367,15 +368,14 @@ func (s *server) createCodes(w http.ResponseWriter, r *http.Request, scopeID int
 	if !s.decode(w, r, &in) {
 		return
 	}
-	// Points must belong to a tenant: platform admins must pick one
-	// (tenant_id required), tenant admins issue for their own tenant.
-	// There is no tenant-less platform code.
+	// Redemption codes are issued by tenants only. The platform console
+	// keeps query/void oversight but cannot generate codes.
+	if scopeID == 0 {
+		s.fail(w, r, system.ErrForbidden)
+		return
+	}
 	tenantID := scopeID
 	issuer := "tenant"
-	if scopeID == 0 {
-		tenantID = in.TenantID
-		issuer = "platform"
-	}
 	if tenantID <= 0 || in.Points == "" || in.Count <= 0 || in.Count > 1000 {
 		s.fail(w, r, billing.ErrInput)
 		return

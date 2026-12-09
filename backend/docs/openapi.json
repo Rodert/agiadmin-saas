@@ -6504,7 +6504,7 @@
         ],
         "summary": "生成兑换码批次",
         "operationId": "postV1AdminRedemption-batches",
-        "description": "权限键 commerce。兑换码必选租户：平台后台 tenant_id 必填，租户后台只能给本租户生成。明文仅本次返回。",
+        "description": "兑换码只由租户自己生成（归属本租户）；平台后台调用返回 403，平台只查询/作废。明文仅本次返回。",
         "x-route-scopes": [
           "platform",
           "tenant"
