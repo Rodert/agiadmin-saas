@@ -125,18 +125,20 @@ DELETE FROM sys_menu WHERE menu_key IN ('departments','posts','dicts','notices',
 
 INSERT INTO sys_menu (scope_type,scope_id,menu_key,name,route_path,permission,sort,visible) VALUES
  ('platform',0,'commerce','商业运营','/platform/commerce','commerce',22,1),
- ('tenant',0,'commerce','商业运营','/tenant/commerce','commerce',23,1)
+ ('tenant',0,'commerce','商业运营','/tenant/commerce','commerce',23,1),
+ ('platform',0,'redemption-codes','兑换码管理','/platform/redemption-codes','commerce',24,1),
+ ('tenant',0,'redemption-codes','兑换码管理','/tenant/redemption-codes','commerce',25,1)
 ON DUPLICATE KEY UPDATE name=VALUES(name),route_path=VALUES(route_path),permission=VALUES(permission),sort=VALUES(sort),visible=1;
 INSERT IGNORE INTO sys_menu (scope_type,scope_id,parent_id,menu_key,name,route_path,icon,permission,menu_type,sort,visible,status)
 SELECT 'tenant',t.id,NULL,m.menu_key,m.name,m.route_path,m.icon,m.permission,m.menu_type,m.sort,m.visible,m.status
-FROM tenant t JOIN sys_menu m ON m.scope_type='tenant' AND m.scope_id=0 AND m.menu_key='commerce';
+FROM tenant t JOIN sys_menu m ON m.scope_type='tenant' AND m.scope_id=0 AND m.menu_key IN ('commerce','redemption-codes');
 UPDATE sys_menu m
 JOIN sys_menu d ON d.scope_type=m.scope_type AND d.scope_id=m.scope_id
   AND d.menu_key=CASE WHEN m.scope_type='platform' THEN 'dir-business' ELSE 'dir-site' END
-SET m.parent_id=d.id WHERE m.menu_key='commerce';
+SET m.parent_id=d.id WHERE m.menu_key IN ('commerce','redemption-codes');
 INSERT IGNORE INTO sys_role_menu (role_id,menu_id)
 SELECT r.id,m.id FROM sys_role r JOIN sys_menu m ON m.scope_type=r.scope_type AND m.scope_id=r.scope_id
-WHERE r.code='owner' AND m.menu_key='commerce';
+WHERE r.code='owner' AND m.menu_key IN ('commerce','redemption-codes');
 
 -- Remove conflict/obsolete tables from the final schema (tenant self-collection,
 -- no percentage platform fee, no system refund, no generic org admin).

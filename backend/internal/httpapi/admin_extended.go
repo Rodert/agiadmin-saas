@@ -44,6 +44,12 @@ func (s *server) extendedAdmin(mux routeRegistrar, platform bool, protect adminG
 	mux.HandleFunc("POST /v1/admin/membership-plans", protect("commerce", s.savePlan))
 	mux.HandleFunc("POST /v1/admin/payment-merchants", protect("commerce", s.saveMerchant))
 	mux.HandleFunc("POST /v1/admin/redemption-batches", protect("commerce", s.createCodes))
+	mux.HandleFunc("GET /v1/admin/redemption-codes", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+		s.redemptionCodes(w, r, scopeID, platform)
+	}))
+	mux.HandleFunc("POST /v1/admin/redemption-codes/{id}/void", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+		s.voidRedemptionCode(w, r, scopeID, platform)
+	}))
 	mux.HandleFunc("GET /v1/admin/withdrawals", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 		tenantID := scopeID
 		if platform {
@@ -585,4 +591,134 @@ func (s *server) callLogOptions(w http.ResponseWriter, r *http.Request, scopeID 
 		"tenants": options.Tenants, "users": options.Users, "api_keys": options.APIKeys,
 		"models": options.Models, "channels": channelOptions,
 	})
+}
+
+// redemptionCodes lists every code for the platform console (all tenants)
+// or the tenant's own codes, paginated, with who redeemed each code.
+// Codes are stored hashed; only the masked hint is shown. Search matches
+// the hint prefix or a full code (hashed before comparison).
+func (s *server) redemptionCodes(w http.ResponseWriter, r *http.Request, scopeID int64, platform bool) {
+	query := r.URL.Query()
+	where := []string{"1=1"}
+	args := []any{}
+	if platform {
+		if raw := query.Get("tenant_id"); raw != "" {
+			id, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || id <= 0 {
+				s.fail(w, r, billing.ErrInput)
+				return
+			}
+			where = append(where, "c.tenant_id=?")
+			args = append(args, id)
+		}
+	} else {
+		where = append(where, "c.tenant_id=?")
+		args = append(args, scopeID)
+	}
+	if status := strings.TrimSpace(query.Get("status")); status != "" {
+		if status != "unused" && status != "redeemed" && status != "void" {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
+		where = append(where, "c.status=?")
+		args = append(args, status)
+	}
+	if issuer := strings.TrimSpace(query.Get("issuer_type")); issuer != "" {
+		if issuer != "platform" && issuer != "tenant" {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
+		where = append(where, "b.issuer_type=?")
+		args = append(args, issuer)
+	}
+	if code := strings.TrimSpace(query.Get("code")); code != "" {
+		where = append(where, "(c.code_hint LIKE ? OR c.code_hash=?)")
+		args = append(args, strings.ToUpper(code)+"%", hashText(strings.ToUpper(code)))
+	}
+	for _, bound := range []struct{ param, op string }{{"from", ">="}, {"to", "<="}} {
+		raw := query.Get(bound.param)
+		if raw == "" {
+			continue
+		}
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
+		where = append(where, "c.created_at"+bound.op+"?")
+		args = append(args, parsed.UTC())
+	}
+	page, pageSize := 1, 20
+	if raw := query.Get("page"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
+		page = n
+	}
+	if raw := query.Get("page_size"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 {
+			s.fail(w, r, billing.ErrInput)
+			return
+		}
+		pageSize = n
+	}
+	condition := strings.Join(where, " AND ")
+	var total int64
+	if err := s.db.WithContext(r.Context()).Raw(
+		`SELECT COUNT(*) FROM redemption_code c JOIN redemption_batch b ON b.tenant_id=c.tenant_id AND b.id=c.batch_id WHERE `+condition,
+		args...).Scan(&total).Error; err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	var items []map[string]any
+	err := s.db.WithContext(r.Context()).Raw(`
+		SELECT c.id, c.code_hint, b.points, c.tenant_id, t.name AS tenant_name, t.sn AS tenant_sn,
+			b.issuer_type, b.issuer_id,
+			CASE WHEN b.issuer_type='platform' THEN pa.account ELSE ta.account END AS issuer_account,
+			c.batch_id, b.name AS batch_name, c.status,
+			c.redeemed_user_id, u.account AS redeemed_user_account,
+			c.redeemed_at, c.created_at
+		FROM redemption_code c
+		JOIN redemption_batch b ON b.tenant_id=c.tenant_id AND b.id=c.batch_id
+		JOIN tenant t ON t.id=c.tenant_id
+		LEFT JOIN platform_admin pa ON b.issuer_type='platform' AND pa.id=b.issuer_id
+		LEFT JOIN tenant_admin ta ON b.issuer_type='tenant' AND ta.tenant_id=c.tenant_id AND ta.id=b.issuer_id
+		LEFT JOIN user u ON u.tenant_id=c.tenant_id AND u.id=c.redeemed_user_id
+		WHERE `+condition+` ORDER BY c.id DESC LIMIT ? OFFSET ?`,
+		append(args, pageSize, (page-1)*pageSize)...).Scan(&items).Error
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if items == nil {
+		items = []map[string]any{}
+	}
+	reply(w, 200, map[string]any{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+func (s *server) voidRedemptionCode(w http.ResponseWriter, r *http.Request, scopeID int64, platform bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	sql := `UPDATE redemption_code SET status='void' WHERE id=? AND status='unused'`
+	args := []any{id}
+	if !platform {
+		sql += ` AND tenant_id=?`
+		args = append(args, scopeID)
+	}
+	result := s.db.WithContext(r.Context()).Exec(sql, args...)
+	if result.Error != nil {
+		s.fail(w, r, result.Error)
+		return
+	}
+	if result.RowsAffected == 0 {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	w.WriteHeader(204)
 }

@@ -6060,6 +6060,84 @@
           "tenant"
         ]
       }
+    },
+    "/v1/admin/redemption-codes": {
+      "get": {
+        "summary": "GET /v1/admin/redemption-codes",
+        "description": "兑换码管理分页：page/page_size，筛选 tenant_id(仅平台)/status(unused|redeemed|void)/issuer_type(platform|tenant)/code(掩码前缀或完整码)/from/to。平台总控看全部租户，租户后台只看自己。返回 {items,total,page,page_size}，items 含掩码/面额/租户/发放方及发放人/批次/状态/使用用户/使用时间/创建时间。",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "502": {
+            "description": "Upstream error"
+          }
+        },
+        "x-route-scopes": [
+          "platform",
+          "tenant"
+        ]
+      }
+    },
+    "/v1/admin/redemption-codes/{id}/void": {
+      "post": {
+        "summary": "POST /v1/admin/redemption-codes/{id}/void",
+        "description": "作废未用兑换码；租户后台只能作废本租户的码。",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "502": {
+            "description": "Upstream error"
+          }
+        },
+        "x-route-scopes": [
+          "platform",
+          "tenant"
+        ]
+      }
     }
   },
   "components": {
