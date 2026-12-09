@@ -64,6 +64,25 @@ const codeMessages = {
   internal_error: '服务器处理失败，请稍后重试。',
 }
 
+// Same classification as the admin client: 401 clears the session,
+// 403 is a permission problem (no kick), network/timeout/5xx are
+// transient and retryable without losing a valid session.
+export function classifyError(status, code = '') {
+  if (status === 401) return 'unauthorized'
+  if (status === 403) return 'forbidden'
+  if (status === 0) return code === 'timeout' ? 'timeout' : 'network'
+  if (status >= 500) return 'server'
+  return 'client'
+}
+function networkError(timedOut) {
+  const error = new Error(timedOut ? '请求超时，请检查网络后重试。' : '网络请求失败，请检查网络连接后重试。')
+  error.status = 0
+  error.code = timedOut ? 'timeout' : 'network_error'
+  error.kind = classifyError(0, error.code)
+  error.retryable = true
+  return error
+}
+
 function apiError(status, data) {
   const code = data?.error || data?.code || ''
   const detail = typeof data?.message === 'string' && data.message ? data.message : ''
@@ -72,10 +91,14 @@ function apiError(status, data) {
   const error = new Error(message)
   error.status = status
   error.code = code
+  error.kind = classifyError(status, code)
+  error.retryable = error.kind === 'server'
   return error
 }
 
-function onUnauthorized() {
+function onUnauthorized(usedToken) {
+  // A late 401 from an old token must not kick a newer login.
+  if (usedToken && getToken() && getToken() !== usedToken) return
   clearToken()
   window.dispatchEvent(new CustomEvent('agi-user-unauthorized'))
 }
@@ -88,25 +111,31 @@ async function parseBody(response) {
 
 // request('/v1/me') -> parsed JSON (null for 204). Throws Error with a
 // user-readable Chinese message; never resolves on failure.
-export async function request(path, { method = 'GET', body, auth = true, signal } = {}) {
+export async function request(path, { method = 'GET', body, auth = true, signal, timeout = 15000 } = {}) {
   if (!path.startsWith('/v1/')) throw new Error(`非法接口路径：${path}`)
   const headers = { Accept: 'application/json' }
   const token = auth ? getToken() : ''
   if (token) headers.Authorization = `Bearer ${token}`
   if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeout)
+  if (signal) {
+    if (signal.aborted) controller.abort()
+    else signal.addEventListener('abort', () => controller.abort(), { once: true })
+  }
   let response
   try {
     response = await fetch(sitePrefix + path, {
-      method, headers, signal, credentials: 'omit', redirect: 'error',
+      method, headers, signal: controller.signal, credentials: 'omit', redirect: 'error',
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch (e) {
-    if (e?.name === 'AbortError') throw e
-    throw new Error('网络请求失败，请检查网络连接后重试。')
-  }
+    if (signal?.aborted) throw e
+    throw networkError(controller.signal.aborted)
+  } finally { clearTimeout(timer) }
   const data = await parseBody(response)
   if (!response.ok) {
-    if (response.status === 401 && auth) onUnauthorized()
+    if (response.status === 401 && auth) onUnauthorized(token)
     throw apiError(response.status, data)
   }
   return data
@@ -148,11 +177,11 @@ export async function streamChat({ model, messages, signal, onDelta }) {
     })
   } catch (e) {
     if (e?.name === 'AbortError') throw e
-    throw new Error('网络请求失败，请检查网络连接后重试。')
+    throw networkError(false)
   }
   if (!response.ok) {
     const data = await parseBody(response)
-    if (response.status === 401) onUnauthorized()
+    if (response.status === 401) onUnauthorized(token)
     throw apiError(response.status, data)
   }
   const contentType = response.headers.get('content-type') || ''

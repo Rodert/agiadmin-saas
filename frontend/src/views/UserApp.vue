@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import '../user/user.css'
 import { clearToken, fmtPoints, getToken, isHttpUrl, pick, request } from '../user/api'
 import AuthPanel from '../user/AuthPanel.vue'
+import PasswordInput from '../user/PasswordInput.vue'
 import ChatPanel from '../user/ChatPanel.vue'
 import ImagePanel from '../user/ImagePanel.vue'
 import WalletPanel from '../user/WalletPanel.vue'
@@ -138,7 +139,7 @@ onMounted(async () => {
     } catch {
       // 401 already cleared the token via the unauthorized event; other
       // failures keep the token so a retry can restore the session.
-      if (getToken()) banner.value = '登录状态读取失败，请刷新页面重试。'
+      if (getToken()) banner.value = '登录状态读取失败，登录状态已保留，请稍后重试。'
     }
   }
   booting.value = false
@@ -172,9 +173,9 @@ onBeforeUnmount(() => {
     </header>
 
     <form v-if="me && showPassword" class="u-banner" style="margin: 16px clamp(16px, 4vw, 40px) 0" @submit.prevent="changePassword">
-      <input v-model="currentPassword" class="u-input" type="password" required autocomplete="current-password" placeholder="当前密码" />
-      <input v-model="newPassword" class="u-input" type="password" required minlength="8" maxlength="72" autocomplete="new-password" placeholder="新密码（8–72 位）" />
-      <input v-model="confirmPassword" class="u-input" type="password" required autocomplete="new-password" placeholder="确认新密码" />
+      <PasswordInput v-model="currentPassword" required autocomplete="current-password" placeholder="当前密码" />
+      <PasswordInput v-model="newPassword" required minlength="8" maxlength="72" autocomplete="new-password" placeholder="新密码（8–72 位）" />
+      <PasswordInput v-model="confirmPassword" required autocomplete="new-password" placeholder="确认新密码" />
       <button class="u-btn small primary" type="submit" :disabled="passwordBusy">保存并重新登录</button>
     </form>
     <p v-if="siteError" class="u-banner" role="alert" style="margin: 16px clamp(16px, 4vw, 40px) 0">

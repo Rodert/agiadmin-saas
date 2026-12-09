@@ -38,20 +38,26 @@ const verb = computed(() => {
   if (modal.value === 'grant') return current.value.image_granted ? '收回生图授权' : '开通生图'
   return current.value?.status === 'active' ? '停用' + noun : '启用' + noun
 })
+let loadSeq = 0
 async function load() {
+  const seq = ++loadSeq
   busy.value = true
   error.value = ''
   try {
     const params = new URLSearchParams({ q: search.value, page: String(page.value), page_size: String(pageSize.value) })
     const data = await management(props.kind + '?' + params)
+    if (seq !== loadSeq) return
     total.value = data.total
     rows.value = data.items.map(row => ({
       ...row, state: row.status === 'active' ? '启用' : '已停用',
       grantLabel: row.image_granted ? '已授权' : '未授权',
       domainLabel: domainStatusLabel(row.domain_status) || '—', primary_host: row.primary_host || '—', roleLabel: roles.value.find(role => role.code === row.role)?.name || row.role,
     }))
-  } catch (e) { error.value = e.message }
-  finally { busy.value = false }
+  } catch (e) {
+    // Keep previously loaded rows on a transient failure; 401 already
+    // cleared the session in the request layer and shows the login form.
+    if (seq === loadSeq && e.kind !== 'unauthorized') error.value = e.message
+  } finally { if (seq === loadSeq) busy.value = false }
 }
 async function loadRoles() {
   if (!isAdmin || !can('admins-assign')) return
@@ -112,9 +118,9 @@ onMounted(async () => { await loadRoles(); await load() })
       <ElButton v-if="can(isAdmin ? 'admins-assign' : kind + '-create')" type="primary" @click="open('create')">新增{{ noun }}</ElButton>
     </div>
     <p v-if="notice" role="status" class="success">{{ notice }}</p>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-else-if="busy" role="status">正在加载…</p>
-    <CrudTable v-else :rows="rows" :columns="columns" row-key="id" :actions-width="isTenant ? 270 : isAdmin ? 210 : 85" :empty-text="search ? '没有匹配的记录' : '暂无' + noun">
+    <p v-if="error" role="alert" class="error">{{ error }} <ElButton link type="primary" :disabled="busy" @click="load">重试</ElButton></p>
+    <p v-else-if="busy && !rows.length" role="status">正在加载…</p>
+    <CrudTable v-if="rows.length || (!busy && !error)"  :rows="rows" :columns="columns" row-key="id" :actions-width="isTenant ? 270 : isAdmin ? 210 : 85" :empty-text="search ? '没有匹配的记录' : '暂无' + noun">
       <template #actions="{row}">
         <template v-if="isTenant && row.status === 'active'">
           <a :href="'/t/' + row.id + '/tenant'" target="_blank" rel="noopener">入口</a>
@@ -141,7 +147,7 @@ onMounted(async () => { await loadRoles(); await load() })
           <span class="sn-row"><ElInput id="site-sn" v-model="draft.sn" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" placeholder="可手填：小写字母、数字或连字符" /><ElButton @click="randomSn">随机生成</ElButton></span>
         </template>
         <label for="new-account">{{ isTenant ? '站主账号' : '账号' }}</label><ElInput id="new-account" v-model="draft.account" required maxlength="100" autocomplete="off" />
-        <label for="new-password">初始密码</label><ElInput id="new-password" v-model="draft.password" type="password" required minlength="8" maxlength="72" autocomplete="new-password" />
+        <label for="new-password">初始密码</label><ElInput id="new-password" v-model="draft.password" type="password" show-password required minlength="8" maxlength="72" autocomplete="new-password" />
       </template>
       <template v-if="isAdmin && ['role', 'create'].includes(modal)">
           <label for="new-role">角色</label><select id="new-role" v-model="draft.role"><option v-for="role in roles" :key="role.code" :value="role.code">{{ role.name }}（{{ role.code }}）</option></select>

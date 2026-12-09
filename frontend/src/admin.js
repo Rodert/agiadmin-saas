@@ -38,6 +38,18 @@ const codeMessages = {
   invalid_api_key: 'API Key 无效，请检查渠道密钥。',
 }
 
+// Unified failure classification for every admin request:
+// 401 = session invalid (clear + back to login on the same route),
+// 403 = permission/scope problem (never kick a valid session),
+// network/timeout/5xx = transient (keep session, caller shows retry).
+export function classifyError(status, code = '') {
+  if (status === 401) return 'unauthorized'
+  if (status === 403) return 'forbidden'
+  if (status === 0) return code === 'timeout' ? 'timeout' : 'network'
+  if (status >= 500) return 'server'
+  return 'client'
+}
+
 function readableError(status, data) {
   const code = typeof data?.error === 'string' ? data.error : ''
   if (codeMessages[code]) return codeMessages[code]
@@ -48,7 +60,8 @@ function readableError(status, data) {
   if (/(^|_)(sn|tenant).*(exist|duplicate|conflict|taken)/.test(code)) return codeMessages.tenant_sn_exists
   if (/domain.*(exist|duplicate|conflict|taken|bound)/.test(code)) return codeMessages.domain_exists
   if (/duplicate|already_exists|conflict/.test(code)) return messages[409]
-  return messages[status] || '服务暂时不可用，请重试。'
+  if (status >= 500) return '服务暂时不可用，请稍后重试。'
+  return messages[status] || '请求失败，请重试。'
 }
 
 // The backend resolves the site from Host and the optional /t/{id} prefix.
@@ -106,19 +119,37 @@ export function signOut(remote = true) {
   if (remote && auth) request('admin/logout', { method: 'POST', body: {}, auth }).catch(() => {})
 }
 
-async function request(path, { method = 'GET', body, auth = authorization } = {}) {
+async function request(path, { method = 'GET', body, auth = authorization, timeout = 15000 } = {}) {
   const headers = { Accept: 'application/json' }
   if (auth) headers.Authorization = auth
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  const response = await fetch(sitePrefix + '/v1/' + path, {
-    method, headers, body: JSON.stringify(body), redirect: 'error', credentials: 'omit',
-  })
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeout)
+  let response
+  try {
+    response = await fetch(sitePrefix + '/v1/' + path, {
+      method, headers, body: JSON.stringify(body), redirect: 'error', credentials: 'omit',
+      signal: controller.signal,
+    })
+  } catch {
+    const timedOut = controller.signal.aborted
+    const error = new Error(timedOut ? '请求超时，请检查网络后重试。' : '网络请求失败，请检查网络连接后重试。')
+    error.status = 0
+    error.code = timedOut ? 'timeout' : 'network_error'
+    error.kind = classifyError(0, error.code)
+    error.retryable = true
+    throw error
+  } finally { clearTimeout(timer) }
   if (!response.ok) {
-    if (response.status === 401 && auth === authorization) signOut(false)
     const data = await response.json().catch(() => ({}))
+    // Only the session that made the request is cleared: a late 401 from
+    // an old token must not kick a newer login in the same tab.
+    if (response.status === 401 && auth && auth === authorization) signOut(false)
     const error = new Error(readableError(response.status, data))
     error.code = data.error
     error.status = response.status
+    error.kind = classifyError(response.status, data.error)
+    error.retryable = error.kind === 'server'
     throw error
   }
   if (response.status !== 204) return response.json()
@@ -129,7 +160,11 @@ export const loadEntry = () => request('admin/entry', { auth: '' })
 async function openSession(account, token) {
   const auth = 'Bearer ' + token
   const menu = await request('admin/' + entry + '/menu', { auth })
-  if (menu.scope !== entry) throw new Error('账号与后台入口不匹配。')
+  if (menu.scope !== entry) {
+    const error = new Error('账号与后台入口不匹配，请重新登录。')
+    error.kind = 'unauthorized'; error.code = 'scope_mismatch'; error.status = 401
+    throw error
+  }
   authorization = auth
   session.value = { account, role: menu.role, items: menu.items, permissions: menu.permissions }
   scheduleExpiry(token)
@@ -165,10 +200,13 @@ export async function restoreSession() {
     await openSession(saved.account || '', saved.token)
     return true
   } catch (e) {
-    if (e.status === 401 || e.status === 403 || e.message === '账号与后台入口不匹配。') {
+    if (e.kind === 'unauthorized' || e.status === 401) {
       clearPersistedSession()
       return false
     }
+    // 403 / network / timeout / 5xx: the stored session may still be
+    // valid (e.g. api container still starting, nginx 502). Keep it and
+    // let the caller show a retry state instead of the login form.
     throw e
   } finally {
     restoringSession.value = false
@@ -185,8 +223,10 @@ export async function changeInitialPassword(next) {
 export const can = (permission) => session.value?.permissions.includes(permission) ?? false
 
 export async function refreshAccess() {
+  const auth = authorization
   const menu = await management(entry + '/menu')
-  if (session.value) session.value = { ...session.value, items: menu.items, role: menu.role, permissions: menu.permissions }
+  // Ignore a late response if the session changed while in flight.
+  if (session.value && authorization === auth) session.value = { ...session.value, items: menu.items, role: menu.role, permissions: menu.permissions }
 }
 
 export const loadContact = () => request('admin/refund-contact')
@@ -232,7 +272,7 @@ if (typeof window !== 'undefined') {
   // on focus and once a minute; a 401 clears the session via request().
   let validating = false
   const validate = async () => {
-    if (!session.value || validating || document.hidden) return
+    if (!session.value || validating || restoringSession.value || document.hidden) return
     validating = true
     try { await refreshAccess() } catch { /* 401 already signed out */ } finally { validating = false }
   }

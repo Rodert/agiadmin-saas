@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { request, setToken } from './api'
+import PasswordInput from './PasswordInput.vue'
 
 const props = defineProps({ siteName: { type: String, default: '' } })
 const emit = defineEmits(['logged-in'])
@@ -78,14 +79,11 @@ async function submit() {
       <input id="u-account" v-model="account" class="u-input" required maxlength="100"
         autocomplete="username" placeholder="请输入账号" />
       <label for="u-password">密码</label>
-      <input id="u-password" v-model="password" class="u-input" required type="password"
-        minlength="8" maxlength="72"
-        :autocomplete="mode === 'register' ? 'new-password' : 'current-password'"
-        placeholder="8–72 位" />
+      <PasswordInput id="u-password" v-model="password" required minlength="8" maxlength="72"
+        :autocomplete="mode === 'register' ? 'new-password' : 'current-password'" placeholder="8–72 位" />
       <template v-if="mode === 'register'">
         <label for="u-confirm">确认密码</label>
-        <input id="u-confirm" v-model="confirm" class="u-input" required type="password"
-          minlength="8" maxlength="72" autocomplete="new-password" placeholder="再次输入密码" />
+        <PasswordInput id="u-confirm" v-model="confirm" required minlength="8" maxlength="72" autocomplete="new-password" placeholder="再次输入密码" />
         <label for="u-invite">邀请码（选填）</label>
         <input id="u-invite" v-model="inviteCode" class="u-input" maxlength="64" placeholder="没有可留空" />
       </template>

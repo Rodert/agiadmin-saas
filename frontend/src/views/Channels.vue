@@ -347,7 +347,7 @@ onMounted(() => loadChannels(false))
       </label>
       <label>接口地址<ElInput v-model="channelDraft.endpoint" required maxlength="512"
         :placeholder="protocols.find(p => p.value === channelDraft.provider_type)?.endpoint || 'https://…/v1'" /></label>
-      <label>API Key<ElInput v-model="channelDraft.api_key" type="password" autocomplete="new-password"
+      <label>API Key<ElInput v-model="channelDraft.api_key" type="password" show-password autocomplete="new-password"
         :placeholder="channelDraft.id ? '留空保持不变，列表只显示掩码' : '上游 API Key，列表只显示掩码'" /></label>
       <label>备注<ElInput v-model="channelDraft.remark" maxlength="255" placeholder="手工填写，如官方直连、中转 A" /></label>
       <label>状态

@@ -22,9 +22,9 @@ async function save() {
 <template><section class="panel form-panel">
   <p>当前账号 <strong>{{ session.account }}</strong> · {{ session.role === 'owner' ? '负责人' : '看板查看员' }}</p>
   <form @submit.prevent="save">
-    <label for="current-pass">当前密码</label><ElInput id="current-pass" v-model="current" type="password" required autocomplete="current-password" />
-    <label for="next-pass">新密码</label><ElInput id="next-pass" v-model="password" type="password" minlength="8" maxlength="72" required autocomplete="new-password" />
-    <label for="confirm-pass">确认新密码</label><ElInput id="confirm-pass" v-model="confirm" type="password" required autocomplete="new-password" />
+    <label for="current-pass">当前密码</label><ElInput id="current-pass" v-model="current" type="password" show-password required autocomplete="current-password" />
+    <label for="next-pass">新密码</label><ElInput id="next-pass" v-model="password" type="password" show-password minlength="8" maxlength="72" required autocomplete="new-password" />
+    <label for="confirm-pass">确认新密码</label><ElInput id="confirm-pass" v-model="confirm" type="password" show-password required autocomplete="new-password" />
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <div class="actions"><ElButton type="primary" native-type="submit" :loading="busy">保存并重新登录</ElButton></div>
   </form>

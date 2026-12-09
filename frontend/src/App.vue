@@ -16,6 +16,7 @@ const busy = ref(false)
 const nextPassword = ref('')
 const confirmPassword = ref('')
 const error = ref('')
+const bootError = ref('')
 const supported = ['platform', 'tenant'].includes(entry)
 const areaName = entry === 'platform' ? '平台后台' : '租户后台'
 const menuItems = computed(() => session.value?.items || [])
@@ -33,19 +34,19 @@ watch([site, selected], () => {
 })
 
 async function identify() {
-  error.value = ''
-  try {
-    site.value = await loadEntry()
-  } catch (e) { error.value = e.message }
+  site.value = await loadEntry()
 }
-onMounted(async () => {
-  if (!supported) return
-  // Restore the persisted session in place: the current route is kept, so
-  // refreshing e.g. /tenant/redemption-codes stays on that page.
-  const restoring = restoreSession().catch(e => { error.value = e.message })
-  await identify()
-  await restoring
-})
+// Boot: identify the site and restore any persisted session. A transient
+// failure (api still starting, network, 5xx) or a 403 keeps the stored
+// session and shows a retry state; only a real 401 lands on the login
+// form, still on the current route so login returns to this page.
+async function boot() {
+  bootError.value = ''
+  const results = await Promise.allSettled([identify(), restoreSession()])
+  const failed = results.find(r => r.status === 'rejected')
+  if (failed && !session.value) bootError.value = failed.reason?.message || '服务暂时不可用，请稍后重试。'
+}
+onMounted(() => { if (supported) boot() })
 
 async function login() {
   busy.value = true
@@ -89,10 +90,16 @@ function enterTenant() {
         <h1>管理后台</h1>
         <div class="choices"><a href="/platform">平台入口</a><a href="/tenant">租户入口</a></div>
       </template>
+      <template v-else-if="bootError">
+        <h1>{{ areaName }}</h1>
+        <p role="alert" class="error">{{ bootError }}</p>
+        <p class="muted">若已登录，登录状态已保留，服务恢复后重试即可，不必重新登录。</p>
+        <ElButton type="primary" @click="boot">重试</ElButton>
+        <ElButton @click="signOut(); bootError = ''">退出登录</ElButton>
+      </template>
       <template v-else-if="!site">
         <h1>{{ areaName }}</h1>
-        <p role="status">{{ error || '正在读取站点…' }}</p>
-        <ElButton v-if="error" @click="identify">重试</ElButton>
+        <p role="status">正在读取站点…</p>
       </template>
       <template v-else-if="site.scope !== entry">
         <h1>{{ areaName }}</h1>
@@ -112,9 +119,9 @@ function enterTenant() {
         <p class="muted">账号 {{ pendingChange.account }} 使用的是初始化密码，修改后才能进入后台。新密码不能与初始密码相同。</p>
         <form @submit.prevent="changePassword">
           <label for="next-password">新密码</label>
-          <ElInput id="next-password" v-model="nextPassword" required type="password" minlength="8" maxlength="72" autocomplete="new-password" />
+          <ElInput id="next-password" v-model="nextPassword" required type="password" show-password minlength="8" maxlength="72" autocomplete="new-password" />
           <label for="confirm-password">确认新密码</label>
-          <ElInput id="confirm-password" v-model="confirmPassword" required type="password" autocomplete="new-password" />
+          <ElInput id="confirm-password" v-model="confirmPassword" required type="password" show-password autocomplete="new-password" />
           <p v-if="error" role="alert" class="error">{{ error }}</p>
           <ElButton native-type="submit" type="primary" :loading="busy">修改密码并进入后台</ElButton>
           <ElButton @click="signOut">退出登录</ElButton>
@@ -127,8 +134,7 @@ function enterTenant() {
           <label for="account">管理员账号</label>
           <ElInput id="account" v-model="account" required maxlength="100" autocomplete="username" />
           <label for="password">密码</label>
-          <ElInput id="password" v-model="password" required type="password" autocomplete="current-password" />
-          <p v-if="error" role="alert" class="error">{{ error }}</p>
+          <ElInput id="password" v-model="password" required type="password" show-password autocomplete="current-password" />
           <p v-if="error" role="alert" class="error">{{ error }}</p>
           <ElButton native-type="submit" type="primary" :loading="busy">登录</ElButton>
         </form>
