@@ -51,7 +51,7 @@ docker compose down                     # 停止，保留数据库卷
 docker compose down -v                  # 停止并清空数据，下次启动重新初始化
 ```
 
-前端源码挂载到 Vite 容器，编辑 `frontend/src` 可热更新。默认端口只监听本机，可用 `.env` 里的 `WEB_PORT`、`API_PORT`、`MYSQL_PORT`、`REDIS_PORT` 调整。
+前端镜像自包含构建产物（Nginx 托管静态文件并代理 `/v1/*` 到 API），改前端代码后重新构建镜像或拉取新镜像。本地开发热更新在 `frontend/` 目录执行 `npm run dev`。默认端口只监听本机，可用 `.env` 里的 `WEB_PORT`、`API_PORT`、`MYSQL_PORT`、`REDIS_PORT` 调整。
 
 ## 网页管理后台
 

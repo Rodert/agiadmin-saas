@@ -75,14 +75,10 @@ services:
   frontend:
     image: ghcr.io/rodert/agiadmin-saas-frontend:${IMAGE_TAG:-latest}
     build: ./frontend
-    environment:
-      API_TARGET: http://api:8080
-    volumes:
-    - ./frontend/src:/app/src:ro
-    - ./frontend/index.html:/app/index.html:ro
-    - ./frontend/vite.config.js:/app/vite.config.js:ro
     ports:
     - 127.0.0.1:${WEB_PORT:-5173}:5173
+    depends_on:
+    - api
     restart: unless-stopped
 volumes:
   mysql_data: null
