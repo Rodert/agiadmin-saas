@@ -36,6 +36,11 @@ async function login() {
 async function submit() {
   error.value = ''
   notice.value = ''
+  const acct = account.value.trim()
+  if (!(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(acct) || /^\+?[0-9]{7,15}$/.test(acct))) {
+    error.value = '账号需为邮箱或手机号，如 name@example.com 或 13800138000，不能用纯字母账号。'
+    return
+  }
   if (password.value.length < 8 || password.value.length > 72) {
     error.value = '密码长度需为 8–72 位。'
     return
@@ -75,9 +80,9 @@ async function submit() {
       <button type="button" :class="{ active: mode === 'register' }" @click="switchMode('register')">注册</button>
     </div>
     <form class="u-form" @submit.prevent="submit">
-      <label for="u-account">邮箱 / 手机号 / 账号</label>
+      <label for="u-account">邮箱 / 手机号</label>
       <input id="u-account" v-model="account" class="u-input" required maxlength="100"
-        autocomplete="username" placeholder="请输入账号" />
+        autocomplete="username" placeholder="如 name@example.com 或 13800138000" />
       <label for="u-password">密码</label>
       <PasswordInput id="u-password" v-model="password" required minlength="8" maxlength="72"
         :autocomplete="mode === 'register' ? 'new-password' : 'current-password'" placeholder="8–72 位" />

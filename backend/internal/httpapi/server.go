@@ -148,6 +148,10 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		code, msg = 404, "not_found"
+	case errors.Is(err, identity.ErrInvalidAccount):
+		code, msg = 400, "invalid_account"
+	case errors.Is(err, identity.ErrInvalidPassword):
+		code, msg = 400, "invalid_password"
 	case errors.Is(err, identity.ErrInvalid):
 		code, msg = 401, "invalid_credentials"
 	case errors.Is(err, tenant.ErrDomainTaken):

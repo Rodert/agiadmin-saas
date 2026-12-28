@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElDialog, ElInput, ElTree } from 'element-plus'
 import CrudTable from '../components/CrudTable.vue'
 import PageSizeSelect from '../components/PageSizeSelect.vue'
+import HelpTip from '../components/HelpTip.vue'
 import { can, management, refreshAccess } from '../admin'
 
 const props = defineProps({ module: { type: String, required: true }, scope: String })
@@ -232,7 +233,7 @@ onMounted(load)
   <ElDialog destroy-on-close v-if="canEdit" v-model="dialog" :title="current ? '编辑' + definition.title : '新增' + definition.title" width="min(560px, 92vw)" :close-on-click-modal="!saving" :show-close="!saving">
     <form class="system-form" @submit.prevent="save">
       <template v-for="field in definition.fields" :key="field[0]">
-        <label :for="'system-' + field[0]">{{ field[1] }}</label>
+        <label :for="'system-' + field[0]">{{ field[1] }}<HelpTip :text-key="'system.' + field[0]" /></label>
         <ElTree v-if="field[2] === 'permissions'" aria-label="菜单与操作" :data="menuTree" node-key="menu_key" :props="{ label: 'name' }"
           show-checkbox check-strictly :default-checked-keys="draft.menu_keys" @check="(_, state) => draft.menu_keys = state.checkedKeys" />
         <select v-else-if="field[2] === 'parent'" :id="'system-' + field[0]" v-model="draft.parent_id">

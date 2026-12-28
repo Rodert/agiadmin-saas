@@ -1,4 +1,5 @@
 <script setup>
+import HelpTip from '../components/HelpTip.vue'
 import { onMounted, ref } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
 import { asList, management } from '../admin'
@@ -97,17 +98,17 @@ onMounted(load)
 
     <h3>违规词典</h3>
     <div class="form-grid">
-      <label>违规词<ElInput v-model="newWord" maxlength="120" placeholder="如：赌博网站" /></label>
-      <label>分类（可选）<ElInput v-model="newCategory" maxlength="32" placeholder="如：赌博" /></label>
+      <label>违规词<HelpTip text-key="moderation.word" /><ElInput v-model="newWord" maxlength="120" placeholder="如：赌博网站" /></label>
+      <label>分类（可选）<HelpTip text-key="moderation.category" /><ElInput v-model="newCategory" maxlength="32" placeholder="如：赌博" /></label>
     </div>
     <div class="actions">
       <ElButton type="primary" :loading="busy" @click="addWord">添加并启用</ElButton>
     </div>
     <form class="filters" @submit.prevent="searchWords">
-      <label>搜索词<ElInput v-model="wordFilter.q" placeholder="词条包含" /></label>
-      <label>状态
+      <label>搜索词<HelpTip text-key="moderation.search" /><ElInput v-model="wordFilter.q" placeholder="词条包含" /></label>
+      <label>状态<HelpTip text-key="moderation.status" />
         <select v-model="wordFilter.status" class="field-select">
-          <option value="">全部状态</option><option value="active">启用</option><option value="disabled">停用</option>
+          <option value="">全部状态<HelpTip text-key="moderation.status" /></option><option value="active">启用</option><option value="disabled">停用</option>
         </select></label>
       <span class="filter-actions"><ElButton type="primary" native-type="submit" :loading="loading">查询</ElButton></span>
     </form>
@@ -141,12 +142,12 @@ onMounted(load)
 
     <h3>拦截日志</h3>
     <form class="filters" @submit.prevent="searchLogs">
-      <label>租户<TenantSelect v-model="logFilter.tenantId" placeholder="全部租户" /></label>
-      <label>场景
+      <label>租户<HelpTip text-key="moderation.tenant" /><TenantSelect v-model="logFilter.tenantId" placeholder="全部租户" /></label>
+      <label>场景<HelpTip text-key="moderation.scene" />
         <select v-model="logFilter.scene" class="field-select">
-          <option value="">全部场景</option><option value="chat">对话</option><option value="image">生图</option>
+          <option value="">全部场景<HelpTip text-key="moderation.scene" /></option><option value="chat">对话</option><option value="image">生图</option>
         </select></label>
-      <label>命中词<ElInput v-model="logFilter.word" placeholder="命中词包含" /></label>
+      <label>命中词<HelpTip text-key="moderation.hit" /><ElInput v-model="logFilter.word" placeholder="命中词包含" /></label>
       <span class="filter-actions"><ElButton type="primary" native-type="submit" :loading="loading">查询</ElButton></span>
     </form>
     <div class="table-wrap">

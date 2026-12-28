@@ -1,4 +1,5 @@
 <script setup>
+import HelpTip from '../components/HelpTip.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
 import { asList, can, management } from '../admin'
@@ -347,19 +348,19 @@ onMounted(() => loadChannels(false))
   <ElDialog v-model="channelDialog" :title="channelDraft.id ? '编辑渠道' : '新建渠道'" width="min(560px, 92vw)"
     :close-on-click-modal="!busy" :show-close="!busy">
     <form class="dialog-form" @submit.prevent="saveChannel">
-      <label>渠道编码<ElInput v-model="channelDraft.code" required maxlength="64" placeholder="如 openai-official、relay-a" /></label>
-      <label>渠道名称<ElInput v-model="channelDraft.name" maxlength="120" placeholder="如 OpenAI 官方、中转 A" /></label>
-      <label>协议
+      <label>渠道编码<HelpTip text-key="channels.code" /><ElInput v-model="channelDraft.code" required maxlength="64" placeholder="如 openai-official、relay-a" /></label>
+      <label>渠道名称<HelpTip text-key="channels.name" /><ElInput v-model="channelDraft.name" maxlength="120" placeholder="如 OpenAI 官方、中转 A" /></label>
+      <label>协议<HelpTip text-key="channels.protocol" />
         <select v-model="channelDraft.provider_type" class="field-select">
           <option v-for="protocol in protocols" :key="protocol.value" :value="protocol.value">{{ protocol.label }}（{{ protocol.value }}）</option>
         </select>
       </label>
-      <label>接口地址<ElInput v-model="channelDraft.endpoint" required maxlength="512"
+      <label>接口地址<HelpTip text-key="channels.endpoint" /><ElInput v-model="channelDraft.endpoint" required maxlength="512"
         :placeholder="protocols.find(p => p.value === channelDraft.provider_type)?.endpoint || 'https://…/v1'" /></label>
-      <label>API Key<ElInput v-model="channelDraft.api_key" type="password" show-password autocomplete="new-password"
+      <label>API Key<HelpTip text-key="channels.apiKey" /><ElInput v-model="channelDraft.api_key" type="password" show-password autocomplete="new-password"
         :placeholder="channelDraft.id ? '留空保持不变，列表只显示掩码' : '上游 API Key，列表只显示掩码'" /></label>
-      <label>备注<ElInput v-model="channelDraft.remark" maxlength="255" placeholder="手工填写，如官方直连、中转 A" /></label>
-      <label>状态
+      <label>备注<HelpTip text-key="channels.remark" /><ElInput v-model="channelDraft.remark" maxlength="255" placeholder="手工填写，如官方直连、中转 A" /></label>
+      <label>状态<HelpTip text-key="channels.status" />
         <select v-model="channelDraft.status" class="field-select">
           <option value="active">启用</option><option value="disabled">停用</option>
         </select>
@@ -405,10 +406,10 @@ onMounted(() => loadChannels(false))
       <span class="muted">已选 {{ chosen.length }} / {{ fetched.length }}，勾选后点确认导入才会写入模型路由</span>
     </div>
     <div class="defaults">
-      <label>默认应用<select v-model="defaults.app_code" class="field-select" >
+      <label>默认应用<HelpTip text-key="channels.defaultApp" /><select v-model="defaults.app_code" class="field-select" >
         <option v-for="app in apps" :key="app.value" :value="app.value">{{ app.label }}</option></select></label>
       <label>优先级<ElInput v-model.number="defaults.priority" type="number" /></label>
-      <label>权重<ElInput v-model.number="defaults.weight" type="number" min="1" /></label>
+      <label>权重<HelpTip text-key="channels.weight" /><ElInput v-model.number="defaults.weight" type="number" min="1" /></label>
       <ElButton @click="applyDefaults">应用到已选</ElButton>
     </div>
     <p class="muted small">应用类型已按上游元数据/模型名自动识别为初始值，可逐行手动修改（对话/生图/视频），以你的选择为准导入；视频应用暂未接通，类型选视频的行会被拦截并提示，不能导入。导入只建立渠道与模型关系；供货价、零售价与计费模式在「价格管理」中按模型设置（一模型一份价）。</p>
@@ -440,18 +441,18 @@ onMounted(() => loadChannels(false))
 
   <ElDialog v-model="specDialog" title="模型路由设置" width="min(560px, 92vw)" :close-on-click-modal="!busy" :show-close="!busy">
     <form class="dialog-form" @submit.prevent="saveSpec">
-      <label>对外模型名<ElInput v-model="specDraft.public_model" required maxlength="160" /></label>
-      <label>上游模型名<ElInput v-model="specDraft.upstream_model" required maxlength="160" /></label>
-      <label>能力 / 应用
+      <label>对外模型名<HelpTip text-key="channels.publicModel" /><ElInput v-model="specDraft.public_model" required maxlength="160" /></label>
+      <label>上游模型名<HelpTip text-key="channels.upstreamModel" /><ElInput v-model="specDraft.upstream_model" required maxlength="160" /></label>
+      <label>能力 / 应用<HelpTip text-key="channels.app" />
         <select v-model="specDraft.app_code" class="field-select" >
           <option v-for="app in apps" :key="app.value" :value="app.value">{{ app.label }}（{{ app.value }}）</option>
         </select>
       </label>
       <div class="two">
-        <label>优先级（越小越优先）<ElInput v-model.number="specDraft.priority" type="number" /></label>
-        <label>权重<ElInput v-model.number="specDraft.weight" type="number" min="1" /></label>
+        <label>优先级（越小越优先）<HelpTip text-key="channels.priority" /><ElInput v-model.number="specDraft.priority" type="number" /></label>
+        <label>权重<HelpTip text-key="channels.weight" /><ElInput v-model.number="specDraft.weight" type="number" min="1" /></label>
       </div>
-      <label>状态
+      <label>状态<HelpTip text-key="channels.status" />
         <select v-model="specDraft.status" class="field-select">
           <option value="active">启用</option><option value="disabled">停用</option>
         </select>

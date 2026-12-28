@@ -27,6 +27,8 @@ const (
 var ErrInvalid = errors.New("invalid credentials")
 var ErrSamePassword = errors.New("new password must differ from the current password")
 var ErrInput = errors.New("invalid account or password")
+var ErrInvalidAccount = errors.New("account must be an email or phone number")
+var ErrInvalidPassword = errors.New("password must be 8-72 characters")
 
 type User struct {
 	ID           int64  `json:"id"`
@@ -37,8 +39,11 @@ type User struct {
 
 func Register(ctx context.Context, db *gorm.DB, tenantID int64, account, password string) (User, error) {
 	account = strings.ToLower(strings.TrimSpace(account))
-	if !(regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`).MatchString(account) || regexp.MustCompile(`^\+?[0-9]{7,15}$`).MatchString(account)) || len(account) > 100 || len(password) < 8 || len(password) > 72 {
-		return User{}, ErrInput
+	if !(regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`).MatchString(account) || regexp.MustCompile(`^\+?[0-9]{7,15}$`).MatchString(account)) || len(account) > 100 {
+		return User{}, ErrInvalidAccount
+	}
+	if len(password) < 8 || len(password) > 72 {
+		return User{}, ErrInvalidPassword
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -115,7 +120,7 @@ func Login(ctx context.Context, db *gorm.DB, key []byte, tenantID int64, account
 	// The account may have been disabled while the password was being verified.
 	client = client.truncated()
 	result := db.WithContext(ctx).Exec(`INSERT INTO auth_session (tenant_id,principal_type,principal_id,token_hash,ip,user_agent,expires_at)
- SELECT tenant_id,'user',id,?,?,?,?,? FROM user WHERE tenant_id=? AND id=? AND status='active' AND password_hash=? FOR SHARE`, digest[:], client.IP, client.UserAgent, exp, tenantID, user.ID, user.PasswordHash)
+ SELECT tenant_id,'user',id,?,?,?,? FROM user WHERE tenant_id=? AND id=? AND status='active' AND password_hash=? FOR SHARE`, digest[:], client.IP, client.UserAgent, exp, tenantID, user.ID, user.PasswordHash)
 	if result.Error != nil {
 		return "", time.Time{}, result.Error
 	}

@@ -1,4 +1,5 @@
 <script setup>
+import HelpTip from '../components/HelpTip.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
 import { management } from '../admin'
@@ -115,8 +116,8 @@ onMounted(load)
     <section class="panel">
       <div class="panel-head"><h2>渠道失败率（近 24 小时）</h2></div>
       <form class="threshold-form" @submit.prevent="load">
-        <label>失败率阈值 % <ElInput v-model="thresholdPct" inputmode="decimal" /></label>
-        <label>最少样本 <ElInput v-model="minSamples" inputmode="numeric" /></label>
+        <label>失败率阈值 %<HelpTip text-key="alerts.threshold" /> <ElInput v-model="thresholdPct" inputmode="decimal" /></label>
+        <label>最少样本<HelpTip text-key="alerts.minSample" /> <ElInput v-model="minSamples" inputmode="numeric" /></label>
         <ElButton native-type="submit" type="primary" :loading="loading">应用</ElButton>
       </form>
       <CrudTable :rows="channelRows" row-key="channel_id" empty-text="暂无渠道"

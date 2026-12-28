@@ -1,4 +1,5 @@
 <script setup>
+import HelpTip from '../components/HelpTip.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElButton } from 'element-plus'
 import { asList, loadAllTenants, management } from '../admin'
@@ -137,19 +138,19 @@ onMounted(async () => { await loadFilters(); await load() })
 <template>
   <section class="panel">
     <form class="filters" @submit.prevent="search">
-      <label>开始时间<input v-model="filters.from" type="datetime-local" class="field-select" /></label>
-      <label>结束时间<input v-model="filters.to" type="datetime-local" class="field-select" /></label>
-      <label v-if="platform">租户
+      <label>开始时间<HelpTip text-key="calllogs.start" /><input v-model="filters.from" type="datetime-local" class="field-select" /></label>
+      <label>结束时间<HelpTip text-key="calllogs.end" /><input v-model="filters.to" type="datetime-local" class="field-select" /></label>
+      <label v-if="platform">租户<HelpTip text-key="calllogs.tenant" />
         <SearchSelect v-model="filters.tenantId" :options="options.tenants" placeholder="搜索租户名称 / 编码" empty-label="全部租户" @change="onTenantChange" /></label>
-      <label>用户
+      <label>用户<HelpTip text-key="calllogs.user" />
         <SearchSelect v-model="filters.userId" :options="options.users" placeholder="搜索用户账号" empty-label="全部用户" /></label>
-      <label>API 密钥
+      <label>API 密钥<HelpTip text-key="calllogs.key" />
         <SearchSelect v-model="filters.keyId" :options="options.keys" placeholder="搜索密钥名称 / 标识" empty-label="全部密钥" /></label>
-      <label>模型
+      <label>模型<HelpTip text-key="calllogs.model" />
         <SearchSelect v-model="filters.model" :options="options.models" placeholder="搜索模型名" empty-label="全部模型" /></label>
-      <label>渠道账户
+      <label>渠道账户<HelpTip text-key="calllogs.channel" />
         <SearchSelect v-model="filters.channelId" :options="options.channels" placeholder="搜索渠道名称 / 编码" empty-label="全部渠道" /></label>
-      <label>状态
+      <label>状态<HelpTip text-key="calllogs.status" />
         <select v-model="filters.status" class="field-select">
           <option v-for="status in statuses" :key="status.value" :value="status.value">{{ status.label }}</option>
         </select>

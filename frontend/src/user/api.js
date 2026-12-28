@@ -51,6 +51,8 @@ if (typeof window !== 'undefined') {
 const codeMessages = {
   invalid_credentials: '账号或密码不正确，或登录已过期，请重新登录。',
   invalid_input: '填写的内容不合法，请检查后重试。',
+  invalid_account: '账号需为邮箱或手机号，如 name@example.com 或 13800138000。',
+  invalid_password: '密码需为 8–72 位。',
   invalid_cursor: '分页参数不合法，请刷新后重试。',
   already_exists: '该账号已存在，请直接登录。',
   conflict: '操作与当前状态冲突，请刷新后重试。',

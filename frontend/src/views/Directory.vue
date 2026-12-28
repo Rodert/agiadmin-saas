@@ -1,4 +1,5 @@
 <script setup>
+import HelpTip from '../components/HelpTip.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
 import CrudTable from '../components/CrudTable.vue'
@@ -142,15 +143,15 @@ onMounted(async () => { await loadRoles(); await load() })
     <form @submit.prevent="save">
       <template v-if="modal === 'create'">
         <template v-if="isTenant">
-          <label for="site-name">租户名称</label><ElInput id="site-name" v-model="draft.name" required maxlength="120" />
-          <label for="site-sn">租户编码</label>
+          <label for="site-name">租户名称<HelpTip text-key="directory.tenantName" /></label><ElInput id="site-name" v-model="draft.name" required maxlength="120" />
+          <label for="site-sn">租户编码<HelpTip text-key="directory.tenantSn" /></label>
           <span class="sn-row"><ElInput id="site-sn" v-model="draft.sn" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" placeholder="可手填：小写字母、数字或连字符" /><ElButton @click="randomSn">随机生成</ElButton></span>
         </template>
-        <label for="new-account">{{ isTenant ? '站主账号' : '账号' }}</label><ElInput id="new-account" v-model="draft.account" required maxlength="100" autocomplete="off" />
-        <label for="new-password">初始密码</label><ElInput id="new-password" v-model="draft.password" type="password" show-password required minlength="8" maxlength="72" autocomplete="new-password" />
+        <label for="new-account">{{ isTenant ? '站主账号' : '账号' }}<HelpTip text-key="directory.account" /></label><ElInput id="new-account" v-model="draft.account" required maxlength="100" autocomplete="off" />
+        <label for="new-password">初始密码<HelpTip text-key="directory.initPassword" /></label><ElInput id="new-password" v-model="draft.password" type="password" show-password required minlength="8" maxlength="72" autocomplete="new-password" />
       </template>
       <template v-if="isAdmin && ['role', 'create'].includes(modal)">
-          <label for="new-role">角色</label><select id="new-role" v-model="draft.role"><option v-for="role in roles" :key="role.code" :value="role.code">{{ role.name }}（{{ role.code }}）</option></select>
+          <label for="new-role">角色<HelpTip text-key="directory.role" /></label><select id="new-role" v-model="draft.role"><option v-for="role in roles" :key="role.code" :value="role.code">{{ role.name }}（{{ role.code }}）</option></select>
       </template>
       <p v-else-if="current">确认对「{{ current.name || current.account }}」执行{{ verb }}？</p>
       <p v-if="formError" role="alert" class="error">{{ formError }}</p>

@@ -1,4 +1,5 @@
 <script setup>
+import HelpTip from '../components/HelpTip.vue'
 import { onMounted, ref } from 'vue'
 import { ElAlert, ElButton, ElInput } from 'element-plus'
 import { can, loadContact, saveContact } from '../admin'
@@ -34,9 +35,9 @@ async function save() {
       description="不填的话，用户端将默认显示平台缺省说明和联系方式，用户退款时会联系到平台而不是本站。请填写本站自己的微信号或二维码。" />
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <form v-if="card" @submit.prevent="save" @input="notice = ''">
-      <label for="wechat">微信号</label>
+      <label for="wechat">微信号<HelpTip text-key="refund.wechat" /></label>
       <ElInput :readonly="!can('refund-contact-write')" id="wechat" v-model="card.wechat" maxlength="128" />
-      <label for="qr-image">二维码图片地址</label>
+      <label for="qr-image">二维码图片地址<HelpTip text-key="refund.qr" /></label>
       <ElInput :readonly="!can('refund-contact-write')" id="qr-image" v-model="card.qr_image" maxlength="512" placeholder="HTTPS 地址或本站绝对路径" />
       <p v-if="notice" role="status" class="success">{{ notice }}</p>
       <div v-if="can('refund-contact-write')" class="actions"><ElButton type="primary" native-type="submit" :loading="busy">保存联系方式</ElButton></div>

@@ -1,4 +1,5 @@
 <script setup>
+import HelpTip from './components/HelpTip.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElButton, ElInput } from 'element-plus'
@@ -112,7 +113,7 @@ function enterTenant() {
       <template v-else-if="site.scope !== entry">
         <h1>{{ areaName }}</h1>
         <form v-if="entry === 'tenant'" @submit.prevent="enterTenant">
-          <label for="tenant-id">租户 ID</label>
+          <label for="tenant-id">租户 ID<HelpTip text-key="app.tenantId" /></label>
           <ElInput id="tenant-id" v-model="tenantId" required pattern="[1-9][0-9]*" inputmode="numeric" />
           <ElButton native-type="submit" type="primary">进入租户后台</ElButton>
         </form>
@@ -126,9 +127,9 @@ function enterTenant() {
         <h1>首次登录，请修改初始密码</h1>
         <p class="muted">账号 {{ pendingChange.account }} 使用的是初始化密码，修改后才能进入后台。新密码不能与初始密码相同。</p>
         <form @submit.prevent="changePassword">
-          <label for="next-password">新密码</label>
+          <label for="next-password">新密码<HelpTip text-key="app.newPassword" /></label>
           <ElInput id="next-password" v-model="nextPassword" required type="password" show-password minlength="8" maxlength="72" autocomplete="new-password" />
-          <label for="confirm-password">确认新密码</label>
+          <label for="confirm-password">确认新密码<HelpTip text-key="app.confirmPassword" /></label>
           <ElInput id="confirm-password" v-model="confirmPassword" required type="password" show-password autocomplete="new-password" />
           <p v-if="error" role="alert" class="error">{{ error }}</p>
           <ElButton native-type="submit" type="primary" :loading="busy">修改密码并进入后台</ElButton>
@@ -139,9 +140,9 @@ function enterTenant() {
         <h1>{{ entry === 'tenant' ? site.name : '平台后台' }}</h1>
         <p class="muted">{{ entry === 'tenant' ? '租户管理员登录' : '平台管理员登录' }}</p>
         <form @submit.prevent="login">
-          <label for="account">管理员账号</label>
+          <label for="account">管理员账号<HelpTip text-key="app.account" /></label>
           <ElInput id="account" v-model="account" required maxlength="100" autocomplete="username" />
-          <label for="password">密码</label>
+          <label for="password">密码<HelpTip text-key="app.password" /></label>
           <ElInput id="password" v-model="password" required type="password" show-password autocomplete="current-password" />
           <p v-if="error" role="alert" class="error">{{ error }}</p>
           <ElButton native-type="submit" type="primary" :loading="busy">登录</ElButton>

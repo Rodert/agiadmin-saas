@@ -1,4 +1,5 @@
 <script setup>
+import HelpTip from '../components/HelpTip.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
 import { asList, can, loadPrices, management, savePrice } from '../admin'
@@ -213,22 +214,22 @@ async function saveTenant() {
   <ElDialog v-model="editDialog" :title="'编辑价格 · ' + (draft.public_model || '')" width="min(560px, 92vw)"
     :close-on-click-modal="!busy" :show-close="!busy">
     <form class="dialog-form" @submit.prevent="saveEdit">
-      <label>计费模式
+      <label>计费模式<HelpTip text-key="pricing.mode" />
         <select v-model="draft.billing_mode" class="field-select">
           <option v-for="mode in billingModesFor(draft.app_code)" :key="mode.value" :value="mode.value">{{ mode.label }}</option>
         </select>
       </label>
       <div class="two">
-        <label>{{ flatLabel(draft.app_code, draft.billing_mode, '供货') }}<ElInput v-model="draft.default_supply" required inputmode="decimal" /></label>
-        <label>{{ flatLabel(draft.app_code, draft.billing_mode, '零售') }}<ElInput v-model="draft.default_retail" required inputmode="decimal" /></label>
-        <label v-if="draft.app_code === 'image'">单次最大张数<ElInput v-model.number="draft.max_quantity" type="number" min="1" /></label>
+        <label>{{ flatLabel(draft.app_code, draft.billing_mode, '供货') }}<HelpTip text-key="pricing.supplyFlat" /><ElInput v-model="draft.default_supply" required inputmode="decimal" /></label>
+        <label>{{ flatLabel(draft.app_code, draft.billing_mode, '零售') }}<HelpTip text-key="pricing.retailFlat" /><ElInput v-model="draft.default_retail" required inputmode="decimal" /></label>
+        <label v-if="draft.app_code === 'image'">单次最大张数<HelpTip text-key="pricing.maxQuantity" /><ElInput v-model.number="draft.max_quantity" type="number" min="1" /></label>
       </div>
       <template v-if="draft.billing_mode === 'usage'">
         <p class="muted small">下方为每千 Token 单价；上方供货 / 零售为未填分项时的默认单价。</p>
         <div class="usage-prices">
           <span v-for="key in usageKeys" :key="key.value" class="usage-price">
-            <label>{{ key.label }}零售（/千Token）<ElInput v-model="draft.retail_prices[key.value]" inputmode="decimal" /></label>
-            <label>{{ key.label }}供货（/千Token）<ElInput v-model="draft.supply_prices[key.value]" inputmode="decimal" /></label>
+            <label>{{ key.label }}零售（/千Token）<HelpTip text-key="pricing.usageRetail" /><ElInput v-model="draft.retail_prices[key.value]" inputmode="decimal" /></label>
+            <label>{{ key.label }}供货（/千Token）<HelpTip text-key="pricing.usageSupply" /><ElInput v-model="draft.supply_prices[key.value]" inputmode="decimal" /></label>
           </span>
         </div>
       </template>
@@ -273,7 +274,7 @@ async function saveTenant() {
   <ElDialog v-model="tenantOpen" title="编辑零售价" width="min(440px, 92vw)" :close-on-click-modal="!busy" :show-close="!busy">
     <p>{{ tenantDraft.model }}</p>
     <form class="dialog-form" @submit.prevent="saveTenant">
-      <label>本站零售积分（每张）<ElInput v-model="tenantDraft.retail_points" required :pattern="pattern" inputmode="decimal" /></label>
+      <label>本站零售积分（每张）<HelpTip text-key="pricing.tenantRetail" /><ElInput v-model="tenantDraft.retail_points" required :pattern="pattern" inputmode="decimal" /></label>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <div class="actions"><ElButton :disabled="busy" @click="tenantOpen = false">取消</ElButton>
         <ElButton type="primary" native-type="submit" :loading="busy">保存价格</ElButton></div>

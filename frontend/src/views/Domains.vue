@@ -1,4 +1,5 @@
 <script setup>
+import HelpTip from '../components/HelpTip.vue'
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
@@ -117,7 +118,7 @@ async function copy(text) {
       <p>每个租户必须绑定域名后才能对外提供服务（本地 localhost 调试豁免）。可开通平台二级域名，或添加自有域名并完成 TXT 验证。</p>
       <ElButton :loading="loading" @click="refresh">刷新</ElButton>
     </div>
-    <label class="picker">租户
+    <label class="picker">租户<HelpTip text-key="domains.tenant" />
       <TenantSelect ref="tenantSelect" v-model="tenantId" @change="onTenantChange" />
     </label>
     <p v-if="tenant" class="summary">
@@ -153,10 +154,10 @@ async function copy(text) {
       <div v-if="txtInfo" class="txt-box">
         <h3>TXT 验证信息 · {{ txtInfo.host }} <span class="tag tag-pending">{{ statusLabel(txtInfo) }}</span></h3>
         <p>在域名 DNS 中添加一条 TXT 记录，生效后点击该域名的「验证」。</p>
-        <label>记录名（主机记录）
+        <label>记录名（主机记录）<HelpTip text-key="domains.txtName" />
           <span class="copy-row"><ElInput :model-value="txtInfo.txt_record" readonly /><ElButton @click="copy(txtInfo.txt_record)">复制</ElButton></span>
         </label>
-        <label>记录值
+        <label>记录值<HelpTip text-key="domains.txtValue" />
           <span class="copy-row"><ElInput :model-value="txtInfo.txt_value" readonly /><ElButton @click="copy(txtInfo.txt_value)">复制</ElButton></span>
         </label>
       </div>
@@ -168,7 +169,7 @@ async function copy(text) {
           <span class="muted">按租户编码自动生成，无需 DNS 验证。</span>
         </div>
         <form class="add-row" @submit.prevent="addCustom">
-          <ElInput v-model="customHost" placeholder="自有域名，如 shop.example.com" aria-label="自有域名" />
+          <label>自有域名<HelpTip text-key="domains.customHost" /></label><ElInput v-model="customHost" placeholder="自有域名，如 shop.example.com" aria-label="自有域名" />
           <ElButton native-type="submit" :loading="busy">添加自有域名</ElButton>
         </form>
       </template>

@@ -1,4 +1,5 @@
 <script setup>
+import HelpTip from '../components/HelpTip.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
 import { asList, management } from '../admin'
@@ -100,8 +101,8 @@ onMounted(load)
     <p v-if="platform">兑换码由各租户自己生成管理，平台后台只做查询与作废总控。</p>
     <template v-else>
     <div class="form-grid">
-      <label>面额积分<ElInput v-model="codePoints" inputmode="decimal" /></label>
-      <label>数量<ElInput v-model="codeCount" inputmode="numeric" /></label>
+      <label>面额积分<HelpTip text-key="redemption.points" /><ElInput v-model="codePoints" inputmode="decimal" /></label>
+      <label>数量<HelpTip text-key="redemption.count" /><ElInput v-model="codeCount" inputmode="numeric" /></label>
     </div>
     <div class="actions">
       <ElButton type="primary" :loading="busy" @click="makeCodes">生成兑换码</ElButton>
@@ -111,19 +112,19 @@ onMounted(load)
     </template>
 
     <form class="filters" @submit.prevent="search">
-      <label v-if="platform">租户
+      <label v-if="platform">租户<HelpTip text-key="redemption.tenant" />
         <TenantSelect v-model="filters.tenantId" placeholder="全部租户" /></label>
-      <label>状态
+      <label>状态<HelpTip text-key="redemption.status" />
         <select v-model="filters.status" class="field-select">
           <option v-for="s in statuses" :key="s.value" :value="s.value">{{ s.label }}</option>
         </select></label>
-      <label>发放方
+      <label>发放方<HelpTip text-key="redemption.issuer" />
         <select v-model="filters.issuerType" class="field-select">
-          <option value="">全部</option><option value="platform">平台</option><option value="tenant">租户</option>
+          <option value="">全部</option><option value="platform">平台</option><option value="tenant">租户<HelpTip text-key="redemption.tenant" /></option>
         </select></label>
-      <label>兑换码<ElInput v-model="filters.code" placeholder="掩码前缀或完整兑换码" /></label>
-      <label>开始时间<input v-model="filters.from" type="datetime-local" class="field-select" /></label>
-      <label>结束时间<input v-model="filters.to" type="datetime-local" class="field-select" /></label>
+      <label>兑换码<HelpTip text-key="redemption.code" /><ElInput v-model="filters.code" placeholder="掩码前缀或完整兑换码" /></label>
+      <label>开始时间<HelpTip text-key="redemption.start" /><input v-model="filters.from" type="datetime-local" class="field-select" /></label>
+      <label>结束时间<HelpTip text-key="redemption.end" /><input v-model="filters.to" type="datetime-local" class="field-select" /></label>
       <span class="filter-actions">
         <ElButton type="primary" native-type="submit" :loading="loading">查询</ElButton>
         <ElButton @click="reset">重置</ElButton>

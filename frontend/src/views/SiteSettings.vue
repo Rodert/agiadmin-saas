@@ -1,4 +1,5 @@
 <script setup>
+import HelpTip from '../components/HelpTip.vue'
 import { onMounted, ref } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
 import { can, management } from '../admin'
@@ -28,8 +29,8 @@ onMounted(load)
 <template><section class="panel form-panel">
   <p v-if="error" role="alert" class="error">{{ error }}</p>
   <form v-if="form" @submit.prevent="save" @input="notice = ''">
-    <label for="brand-name">站点名称</label><ElInput :readonly="!can('site-settings-write')" id="brand-name" v-model="form.name" maxlength="120" required />
-    <label for="brand-contact">站点联系方式</label><ElInput :readonly="!can('site-settings-write')" id="brand-contact" v-model="form.contact" maxlength="160" />
+    <label for="brand-name">站点名称<HelpTip text-key="site.name" /></label><ElInput :readonly="!can('site-settings-write')" id="brand-name" v-model="form.name" maxlength="120" required />
+    <label for="brand-contact">站点联系方式<HelpTip text-key="site.contact" /></label><ElInput :readonly="!can('site-settings-write')" id="brand-contact" v-model="form.contact" maxlength="160" />
     <p v-if="notice" role="status" class="success">{{ notice }}</p>
     <div v-if="can('site-settings-write')" class="actions"><ElButton type="primary" native-type="submit" :loading="busy">保存站点资料</ElButton></div>
   </form>

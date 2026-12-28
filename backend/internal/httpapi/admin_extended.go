@@ -38,6 +38,12 @@ func (s *server) extendedAdmin(mux routeRegistrar, platform bool, protect adminG
 	mux.HandleFunc("GET /v1/admin/call-logs/options", protect("call-logs", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 		s.callLogOptions(w, r, scopeID, platform)
 	}))
+	mux.HandleFunc("GET /v1/admin/supply-purchases", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+		s.supplyRecords(w, r, scopeID, platform)
+	}))
+	mux.HandleFunc("GET /v1/admin/annual-fees", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
+		s.annualFeeRecords(w, r, scopeID, platform)
+	}))
 	mux.HandleFunc("GET /v1/admin/commerce", protect("commerce", func(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 		tenantID := scopeID
 		if platform {
@@ -80,6 +86,51 @@ func (s *server) extendedAdmin(mux routeRegistrar, platform bool, protect adminG
 		// Reserved troubleshooting interface: metadata + events, no real content.
 		s.rows(w, r, `SELECT t.task_no,t.status,e.event_type,e.detail,e.created_at FROM ai_task t LEFT JOIN task_event e ON e.tenant_id=t.tenant_id AND e.task_id=t.id WHERE t.tenant_id=? AND t.task_no=? ORDER BY e.id`, scopeID, r.PathValue("taskNo"))
 	}))
+}
+
+// supplyRecords / annualFeeRecords: read-only 上分/年费 records. Platform may
+// filter by tenant_id; tenant scope is forced to its own tenant.
+func (s *server) recordPage(w http.ResponseWriter, r *http.Request, scopeID int64, platform bool, countSQL, listSQL string) {
+	tenantID := scopeID
+	if platform {
+		tenantID, _ = strconv.ParseInt(r.URL.Query().Get("tenant_id"), 10, 64)
+	}
+	page, pageSize, ok := moderationPage(r)
+	if !ok || pageSize > 200 {
+		s.fail(w, r, billing.ErrInput)
+		return
+	}
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	var total int64
+	db := s.db.WithContext(r.Context())
+	if err := db.Raw(countSQL, tenantID, tenantID).Scan(&total).Error; err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	var items []map[string]any
+	if err := db.Raw(listSQL, tenantID, tenantID, pageSize, (page-1)*pageSize).Scan(&items).Error; err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if items == nil {
+		items = []map[string]any{}
+	}
+	reply(w, 200, map[string]any{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+func (s *server) supplyRecords(w http.ResponseWriter, r *http.Request, scopeID int64, platform bool) {
+	s.recordPage(w, r, scopeID, platform,
+		`SELECT COUNT(*) FROM supply_purchase WHERE (?=0 OR tenant_id=?)`,
+		`SELECT p.id,p.purchase_no,p.tenant_id,t.name AS tenant_name,t.sn AS tenant_sn,p.amount_minor,p.currency,p.points,p.proof_ref,p.status,p.operator_id,COALESCE(a.account,'') AS operator_account,p.created_at FROM supply_purchase p JOIN tenant t ON t.id=p.tenant_id LEFT JOIN platform_admin a ON a.id=p.operator_id WHERE (?=0 OR p.tenant_id=?) ORDER BY p.id DESC LIMIT ? OFFSET ?`)
+}
+func (s *server) annualFeeRecords(w http.ResponseWriter, r *http.Request, scopeID int64, platform bool) {
+	s.recordPage(w, r, scopeID, platform,
+		`SELECT COUNT(*) FROM tenant_annual_fee WHERE (?=0 OR tenant_id=?)`,
+		`SELECT f.id,f.tenant_id,t.name AS tenant_name,t.sn AS tenant_sn,f.amount_minor,f.currency,f.starts_at,f.expires_at,f.status,f.proof_ref,f.operator_id,COALESCE(a.account,'') AS operator_account,f.created_at FROM tenant_annual_fee f JOIN tenant t ON t.id=f.tenant_id LEFT JOIN platform_admin a ON a.id=f.operator_id WHERE (?=0 OR f.tenant_id=?) ORDER BY f.id DESC LIMIT ? OFFSET ?`)
 }
 
 func tenantParam(r *http.Request) int64 {
