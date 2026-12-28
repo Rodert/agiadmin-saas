@@ -89,9 +89,14 @@ CREATE TABLE chat_message (
 CREATE TABLE tenant_storage_config (
  tenant_id BIGINT NOT NULL, quota_bytes BIGINT NOT NULL DEFAULT 10737418240,
  retention_days INT NOT NULL DEFAULT 30, used_bytes BIGINT NOT NULL DEFAULT 0,
+ provider VARCHAR(16) NOT NULL DEFAULT '', endpoint VARCHAR(512) NOT NULL DEFAULT '',
+ bucket VARCHAR(255) NOT NULL DEFAULT '', access_key_id VARCHAR(255) NOT NULL DEFAULT '',
+ secret_cipher VARBINARY(1024) NULL, public_base_url VARCHAR(512) NOT NULL DEFAULT '',
+ region VARCHAR(64) NOT NULL DEFAULT 'auto', path_style TINYINT(1) NOT NULL DEFAULT 0,
  updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
  PRIMARY KEY(tenant_id), FOREIGN KEY(tenant_id) REFERENCES tenant(id),
- CHECK(quota_bytes>=0 AND used_bytes>=0 AND retention_days IN (7,30,90,365))
+ CHECK(quota_bytes>=0 AND used_bytes>=0 AND retention_days IN (7,30,90,365)),
+ CONSTRAINT chk_tenant_storage_provider CHECK(provider IN ('','r2','oss','s3'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
 
 CREATE TABLE content_access_log (

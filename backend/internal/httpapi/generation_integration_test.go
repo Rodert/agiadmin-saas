@@ -54,6 +54,8 @@ func TestImageSubmissionReservesBothBalancesAndIsIdempotent(t *testing.T) {
 	channelID := insert("INSERT INTO channel (code,provider_type,endpoint,secret_ref) VALUES (?,'test','local','test')", "submit-"+tag)
 	specID := insert("INSERT INTO channel_spec (channel_id,app_code,spec_code,public_model,upstream_model) VALUES (?,'image','one','test-model','test-model')", channelID)
 	insert("INSERT INTO model_price (app_code,public_model,billing_mode,default_supply,default_retail,max_quantity) VALUES ('image','test-model','per_image',3,5,4) ON DUPLICATE KEY UPDATE billing_mode='per_image',default_supply=3,default_retail=5,max_quantity=4")
+	// Image submission requires a configured tenant bucket.
+	insert("INSERT INTO tenant_storage_config (tenant_id,provider,endpoint,bucket,access_key_id,secret_cipher,public_base_url) VALUES (?,'r2','https://acct.r2.cloudflarestorage.com','images','ak',X'01','https://img.example.com')", site.ID)
 	user, err := identity.Register(ctx, db, site.ID, "buyer@test.com", "integration-pass")
 	must(t, err)
 	_, err = pool.Exec(`INSERT INTO user_membership (tenant_id,user_id,plan_id,source_type,source_no,starts_at)

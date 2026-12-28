@@ -164,21 +164,40 @@
 - 平台管理员可重放 `dead`/`unknown`/`failed` 作业（重置尝试次数回队列）；
   重放 unknown 前须人工核对上游是否已受理，否则可能重复生成。
 
-## 存储配额与平台可见（现状）
+## 对象存储（图片不进数据库）
 
-- 租户可配置配额字节数与保留天数（7/30/90/365），用户端可查配置与
-  `used_bytes`。但现状：资产转存与清理未接线——生图结果只登记上游
-  `source_url` 与 `transfer_status='pending'`，没有转存到本地/OSS 的执行者，
-  `used_bytes` 不随生成更新，超配额不拦截上传/生成，保留期清理不运行。
-  真实 OSS 需另行接线与联调。
-- 平台管理员可在后台「租户存储」页跨租户查看各租户配置状态
-  （`configured`/`default`，无配置行时显示默认 10 GiB/30 天）、配额与占用、
-  保留天数、资产总数与待转存数（`GET /v1/admin/tenant-storage`，权限键
-  `tenant-storage`，仅平台后台，支持按租户名称/编码搜索与分页）。库中不存
-  OSS 密钥，接口 `oss.status` 为 `not_wired`，密钥字段只有掩码/是否已配置，
-  永不回显明文；后续接线 OSS 时沿用同一响应形状。每次查看按返回的每个租户
-  写 `content_access_log` 审计（`resource_type='tenant_storage'`，可选
-  `reason` 参数），审计写入失败则不返回数据；另有通用操作日志。
+- 锁定决策（2026-12-28）：生成图片不进数据库，一律存租户自己的对象存储，
+  数据库只登记对象键/地址等元数据；禁止把图片 base64/data URL 落库。
+  默认 Cloudflare R2，兼容阿里云 OSS 与通用 S3（S3 兼容协议）。对象存储为
+  独立低耦合模块 `objectstorage`（后端 `backend/internal/objectstorage`），
+  生图/资产逻辑只经其接口存取。
+- 租户未配置对象存储时禁用生图：生图受理直接返回 403
+  `storage_not_configured`，不扣用户/供货积分、不调上游；用户端生图页明确
+  提示「本站未配置对象存储，暂不能生图，请联系站点管理员」。
+- 租户后台「租户存储」页（`/tenant/tenant-storage`，别名
+  `/tenant/storage-config`）可编辑本站配置：provider 下拉（Cloudflare R2
+  默认/阿里云 OSS/通用 S3）、endpoint、bucket、access_key_id、
+  secret_access_key、public_base_url、region、path_style、配额
+  （`quota_bytes`，页面以 GiB 填）、保留天数（7/30/90/365）。默认模板预填
+  R2 形式（endpoint 占位 `https://<account_id>.r2.cloudflarestorage.com`、
+  region=auto、path_style 关）；选 OSS 时提示 endpoint 形如
+  `https://oss-cn-hangzhou.aliyuncs.com`、region 填 `cn-hangzhou`。
+  每字段带小问号说明（`frontend/src/help-texts.js` 的 `storage.*`）。
+- 接口约定：`GET /v1/admin/storage-config` 返回
+  `{provider,endpoint,bucket,access_key_id,secret_configured,public_base_url,region,path_style,quota_bytes,used_bytes,retention_days,configured}`，
+  secret 永不回显、只给 `secret_configured`；`PUT` 同路径保存，
+  `secret_access_key` 留空表示不修改已存密钥；`POST
+  /v1/admin/storage-config/test` 测试连接（前端带当前表单提交，未保存填写
+  也可测，secret 留空用已存密钥），页面显示成功/失败结果。
+- 平台后台「租户存储」页只读跨租户查看配置状态（已配置/未配置（生图
+  禁用））、服务商、存储桶、配额与占用、保留天数、资产数
+  （`GET /v1/admin/tenant-storage`，权限键 `tenant-storage`，支持按租户
+  名称/编码搜索与分页）；密钥只显示掩码/已配置，永不回显明文。每次查看按
+  返回的每个租户写 `content_access_log` 审计
+  （`resource_type='tenant_storage'`，可选 `reason` 参数），审计写入失败则
+  不返回数据；另有通用操作日志。
+- 现状与未验证：真实 R2/OSS 桶的上传、公开域名/签名地址展示、保留期清理
+  与超配额拦截需接线后真实联调，未联调前不写成已上线。
 
 ## 告警监控（平台后台）
 

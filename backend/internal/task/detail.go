@@ -12,6 +12,9 @@ type Result struct {
 	OutputIndex    int    `json:"output_index"`
 	TransferStatus string `json:"transfer_status"`
 	ObjectKey      string `json:"object_key,omitempty"`
+	// URL is the public URL in the tenant's own bucket once the
+	// asset is stored (transfer_status=done).
+	URL string `json:"url,omitempty"`
 }
 
 type Detail struct {
@@ -78,7 +81,7 @@ func DetailByNo(ctx context.Context, db *gorm.DB, tenantID, userID int64, taskNo
 	} else {
 		detail.Params = json.RawMessage(row.Params)
 	}
-	if err := db.WithContext(ctx).Raw(`SELECT r.output_index,a.transfer_status,a.object_key
+	if err := db.WithContext(ctx).Raw(`SELECT r.output_index,a.transfer_status,a.object_key,CASE WHEN a.transfer_status='done' THEN a.source_url ELSE '' END AS url
  FROM image_result r JOIN task_asset a ON a.tenant_id=r.tenant_id AND a.user_id=r.user_id AND a.id=r.asset_id
  WHERE r.tenant_id=? AND r.user_id=? AND r.image_task_id=(SELECT id FROM image_task WHERE tenant_id=? AND user_id=? AND task_id=? LIMIT 1)
  ORDER BY r.output_index`, tenantID, userID, tenantID, userID, detail.ID).Scan(&detail.Results).Error; err != nil {

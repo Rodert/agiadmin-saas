@@ -2,13 +2,12 @@
 // tenant's storage configuration (tenant_storage_config), usage and
 // retention/cleanup settings, joined with the tenant list.
 //
-// Current reality (see docs/business-logic.md): asset transfer to OSS
-// is not wired and no OSS credential is stored in the database, so
-// OSS.Status reports "not_wired" and the credential fields stay empty
-// rather than inventing a config surface nobody writes. The response
-// shape already carries masked-credential fields so a future OSS
-// writer can fill them without changing the API; a secret value must
-// never be returned, only MaskSecret output and a configured flag.
+// Tenants configure their own object storage (R2/OSS/S3) in the
+// tenant console; the secret is stored AES-GCM encrypted (see
+// config.go) and generated assets are uploaded to the tenant bucket
+// by the worker. This read model reports the real provider/endpoint/
+// bucket with the access key masked; a secret value must never be
+// returned, only MaskSecret output and a configured flag.
 //
 // Every platform view is audited: List writes one content_access_log
 // row per returned tenant (resource_type='tenant_storage') in the
@@ -35,12 +34,15 @@ const (
 )
 
 type OSSStatus struct {
-	Status           string `json:"status"` // not_wired until asset transfer lands
+	Status           string `json:"status"` // configured | not_configured
 	Provider         string `json:"provider"`
 	Endpoint         string `json:"endpoint"`
 	Bucket           string `json:"bucket"`
 	AccessKeyMasked  string `json:"access_key_masked"`
 	SecretConfigured bool   `json:"secret_configured"`
+	PublicBaseURL    string `json:"public_base_url"`
+	Region           string `json:"region"`
+	PathStyle        bool   `json:"path_style"`
 }
 
 type Row struct {
@@ -142,11 +144,21 @@ func (s *Service) List(ctx context.Context, q Query) (Page, error) {
 		AssetsTotal     int64
 		AssetsPending   int64
 		AssetsFailed    int64
+		Provider        *string
+		Endpoint        *string
+		Bucket          *string
+		AccessKeyID     *string
+		SecretCipher    []byte
+		PublicBaseURL   *string
+		Region          *string
+		PathStyle       *bool
 	}
 	err := db.Raw(`
 		SELECT t.id AS tenant_id, t.sn AS tenant_sn, t.name AS tenant_name, t.status AS tenant_status,
 		  (sc.tenant_id IS NOT NULL) AS has_config,
 		  sc.quota_bytes, sc.used_bytes, sc.retention_days, sc.updated_at AS config_updated_at,
+		  sc.provider, sc.endpoint, sc.bucket, sc.access_key_id, sc.secret_cipher,
+		  sc.public_base_url, sc.region, sc.path_style,
 		  (SELECT COUNT(*) FROM task_asset a WHERE a.tenant_id=t.id) AS assets_total,
 		  (SELECT COUNT(*) FROM task_asset a WHERE a.tenant_id=t.id AND a.transfer_status='pending') AS assets_pending,
 		  (SELECT COUNT(*) FROM task_asset a WHERE a.tenant_id=t.id AND a.transfer_status='failed') AS assets_failed
@@ -167,7 +179,7 @@ func (s *Service) List(ctx context.Context, q Query) (Page, error) {
 			QuotaBytes: DefaultQuotaBytes, RetentionDays: DefaultRetentionDays,
 			AssetsTotal: row.AssetsTotal, AssetsPending: row.AssetsPending,
 			AssetsFailed: row.AssetsFailed, ConfigUpdatedAt: row.ConfigUpdatedAt,
-			OSS: OSSStatus{Status: "not_wired"},
+			OSS: OSSStatus{Status: "not_configured", Region: "auto"},
 		}
 		if row.HasConfig {
 			item.ConfigStatus = "configured"
@@ -179,6 +191,31 @@ func (s *Service) List(ctx context.Context, q Query) (Page, error) {
 			}
 			if row.RetentionDays != nil {
 				item.RetentionDays = *row.RetentionDays
+			}
+			stored := Config{SecretConfigured: len(row.SecretCipher) > 0}
+			stored.Provider = deref(row.Provider)
+			stored.Endpoint = deref(row.Endpoint)
+			stored.Bucket = deref(row.Bucket)
+			stored.AccessKeyID = deref(row.AccessKeyID)
+			stored.PublicBaseURL = deref(row.PublicBaseURL)
+			stored.Region = deref(row.Region)
+			if row.PathStyle != nil {
+				stored.PathStyle = *row.PathStyle
+			}
+			stored.Config = stored.Config.Normalize()
+			item.OSS = OSSStatus{
+				Status:           "not_configured",
+				Provider:         stored.Provider,
+				Endpoint:         stored.Endpoint,
+				Bucket:           stored.Bucket,
+				AccessKeyMasked:  MaskSecret(stored.AccessKeyID),
+				SecretConfigured: stored.SecretConfigured,
+				PublicBaseURL:    stored.PublicBaseURL,
+				Region:           stored.Region,
+				PathStyle:        stored.PathStyle,
+			}
+			if stored.Configured() {
+				item.OSS.Status = "configured"
 			}
 		}
 		if item.QuotaBytes > 0 {
@@ -202,4 +239,11 @@ func (s *Service) List(ctx context.Context, q Query) (Page, error) {
 		}
 	}
 	return Page{Items: items, Total: total, Page: q.Page, PageSize: q.PageSize}, nil
+}
+
+func deref(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }

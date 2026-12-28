@@ -39,7 +39,7 @@ func TestDemoProviderReturnsRequestedOutputs(t *testing.T) {
 	}
 	for index, output := range result.Outputs {
 		suffix := fmt.Sprintf("%d", index)
-		if output.Key != "demo-"+suffix || output.URL != "demo://sample-model/"+suffix {
+		if output.Key != "demo-"+suffix || output.URL != demoPNGDataURL {
 			t.Errorf("output %d = %+v", index, output)
 		}
 	}

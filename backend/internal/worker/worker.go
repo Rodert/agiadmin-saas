@@ -24,6 +24,9 @@ type Runner struct {
 	Providers    *provider.Registry
 	Log          *slog.Logger
 	PollInterval time.Duration
+	// TokenKey decrypts tenant object-storage secrets (same
+	// TOKEN_SECRET the API server uses).
+	TokenKey []byte
 }
 
 type call struct {
@@ -153,9 +156,18 @@ func (r Runner) ProcessOnce(ctx context.Context) (bool, error) {
 		return true, task.MarkUnknown(ctx, r.DB, job.ID, job.LeaseToken, "Provider 返回结果数量无效")
 	}
 
-	outputs := make([]task.Output, 0, len(result.Outputs))
-	for _, output := range result.Outputs {
-		outputs = append(outputs, task.Output{Key: output.Key, URL: output.URL})
+	// Upload to the tenant bucket outside the completion transaction.
+	// Failure here parks the task as unknown (points stay frozen):
+	// the upstream already billed this generation, so requeueing
+	// would regenerate and double-charge supply.
+	outputs, err := r.uploadOutputs(ctx, job, result.Outputs)
+	if err != nil {
+		r.logger().Error("worker_output_store_failed", "job_id", job.ID, "task_id", job.TaskID, "error", err)
+		reason := "对象存储转存失败: " + err.Error()
+		if runes := []rune(reason); len(runes) > 400 {
+			reason = string(runes[:400])
+		}
+		return true, task.MarkUnknown(ctx, r.DB, job.ID, job.LeaseToken, reason)
 	}
 	tenantActual, userActual := imageActuals(request, result.Usage, len(result.Outputs))
 	err = task.CompleteWithResults(ctx, r.DB, job.ID, job.LeaseToken, billing.FinalizeInput{

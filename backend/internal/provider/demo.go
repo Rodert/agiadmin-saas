@@ -8,6 +8,8 @@ import (
 
 // DemoProvider keeps the local development flow executable without contacting
 // an external model service. A real adapter can use the same small contract.
+// Outputs are a real 1x1 PNG data URL so the worker's tenant-bucket
+// upload path runs exactly as it does for a b64_json upstream.
 type DemoProvider struct{}
 
 func NewDemoProvider() DemoProvider { return DemoProvider{} }
@@ -23,9 +25,12 @@ func (DemoProvider) Generate(_ context.Context, request Request) (Result, error)
 	for index := 0; index < count; index++ {
 		outputs = append(outputs, Output{
 			Key: fmt.Sprintf("demo-%d", index),
-			URL: fmt.Sprintf("demo://%s/%d", request.Model, index),
+			URL: demoPNGDataURL,
 		})
 	}
 	usage, _ := json.Marshal(map[string]any{"provider": "demo", "count": count})
 	return Result{UpstreamTaskID: "demo-local", Usage: usage, Outputs: outputs}, nil
 }
+
+// demoPNGDataURL is a 1x1 transparent PNG.
+const demoPNGDataURL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="

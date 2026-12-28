@@ -134,8 +134,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		return nil
 	}
 	if cmd == "worker" {
+		serverCfg, err := config.ServerConfig()
+		if err != nil {
+			return err
+		}
 		logger.Info("worker_started")
-		runner := worker.Runner{DB: db, Providers: provider.NewRegistry(provider.NewDemoProvider(), provider.NewModelGateAdapter("openai"), provider.NewModelGateAdapter("grok"), provider.NewModelGateAdapter("claude"), provider.NewModelGateAdapter("deepseek")), Log: logger}
+		runner := worker.Runner{DB: db, Providers: provider.NewRegistry(provider.NewDemoProvider(), provider.NewModelGateAdapter("openai"), provider.NewModelGateAdapter("grok"), provider.NewModelGateAdapter("claude"), provider.NewModelGateAdapter("deepseek")), Log: logger, TokenKey: serverCfg.TokenKey}
 		return runner.Run(ctx)
 	}
 	return serve(ctx, db, logger)

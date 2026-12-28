@@ -31,6 +31,19 @@ func (s *server) submitImage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, task.ErrInput)
 		return
 	}
+	// Results land in the tenant's own bucket; without a complete
+	// storage config reject before freezing any points.
+	if err := s.requireTenantStorage(r, user.TenantID); err != nil {
+		if errors.Is(err, errStorageNotConfigured) {
+			reply(w, http.StatusForbidden, map[string]string{
+				"error":   "storage_not_configured",
+				"message": "本站尚未配置对象存储，无法受理生图；请先在租户后台「对象存储」完成配置",
+			})
+			return
+		}
+		s.fail(w, r, err)
+		return
+	}
 	result, err := task.SubmitImage(r.Context(), s.db, task.SubmitImageInput{
 		TenantID: user.TenantID, UserID: user.ID, APIKeyID: key.ID, IdempotencyKey: body.IdempotencyKey,
 		Prompt: body.Prompt, Params: body.Params, SpecID: body.SpecID, RequestedCount: body.RequestedCount,

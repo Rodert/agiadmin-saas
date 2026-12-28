@@ -8,13 +8,18 @@ import (
 	"agiadmin/backend/internal/database"
 	"agiadmin/backend/internal/identity"
 	"agiadmin/backend/internal/modelhub"
+	"agiadmin/backend/internal/objectstorage"
 	"agiadmin/backend/internal/provider"
 	"agiadmin/backend/internal/task"
 	"agiadmin/backend/internal/tenant"
+	"agiadmin/backend/internal/tenantstorage"
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -76,6 +81,21 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 	if err := db.Table("channel_spec").Select("id").Where("channel_id=? AND spec_code='test'", channelRow.ID).Scan(&specID).Error; err != nil {
 		t.Fatal(err)
 	}
+	// Generated assets upload to the tenant bucket: stand up a fake
+	// S3 endpoint and configure the tenant against it.
+	objects := map[string][]byte{}
+	storageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			data, _ := io.ReadAll(r.Body)
+			objects[r.URL.Path] = data
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer storageServer.Close()
+	tokenKey := []byte("integration-token-key-0123456789ab")
+	if err := tenantstorage.Save(ctx, db, site.ID, tenantstorageConfig(storageServer.URL), tokenKey); err != nil {
+		t.Fatal(err)
+	}
 	user, err := identity.Register(ctx, db, site.ID, "buyer@test.com", "integration-pass")
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +126,7 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 	}
 	oldProvider := &recordingProvider{kind: "demo"}
 	nextProvider := &recordingProvider{kind: "openai"}
-	runner := Runner{DB: db, Providers: provider.NewRegistry(oldProvider, nextProvider), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	runner := Runner{DB: db, Providers: provider.NewRegistry(oldProvider, nextProvider), Log: slog.New(slog.NewTextHandler(io.Discard, nil)), TokenKey: tokenKey}
 	processed, err := runner.ProcessOnce(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -118,8 +138,22 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.Status != "success" || detail.BillingStatus != "settled" || len(detail.Results) != 1 || detail.Results[0].TransferStatus != "pending" {
+	if detail.Status != "success" || detail.BillingStatus != "settled" || len(detail.Results) != 1 || detail.Results[0].TransferStatus != "done" {
 		t.Fatalf("unexpected completed task: %+v", detail)
+	}
+	if !strings.HasPrefix(detail.Results[0].ObjectKey, "tenant-") || !strings.Contains(detail.Results[0].ObjectKey, "/task-") ||
+		!strings.HasPrefix(detail.Results[0].URL, storageServer.URL+"/images/tenant-") {
+		t.Fatalf("asset not stored in tenant bucket: %+v", detail.Results[0])
+	}
+	if len(objects) != 1 {
+		t.Fatalf("expected one uploaded object, got %v", objects)
+	}
+	var usedBytes int64
+	if err := db.Table("tenant_storage_config").Select("used_bytes").Where("tenant_id=?", site.ID).Scan(&usedBytes).Error; err != nil {
+		t.Fatal(err)
+	}
+	if usedBytes <= 0 {
+		t.Fatalf("used_bytes not accumulated: %d", usedBytes)
 	}
 	var available, frozen string
 	if err := db.Table("tenant").Select("available_points AS available,frozen_points AS frozen").Where("id=?", site.ID).Row().Scan(&available, &frozen); err != nil {
@@ -154,5 +188,12 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 	nextDetail, err := task.DetailByNo(ctx, db, site.ID, user.ID, next.TaskNo)
 	if err != nil || nextDetail.ActualPoints != "4" || detail.ActualPoints != "5" {
 		t.Fatalf("old/new prices: %v/%v err=%v", detail.ActualPoints, nextDetail.ActualPoints, err)
+	}
+}
+
+func tenantstorageConfig(endpoint string) objectstorage.Config {
+	return objectstorage.Config{
+		Provider: objectstorage.ProviderS3, Endpoint: endpoint, Bucket: "images",
+		AccessKeyID: "ak", SecretAccessKey: "sk", PathStyle: true,
 	}
 }

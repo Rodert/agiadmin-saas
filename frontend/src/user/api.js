@@ -58,6 +58,7 @@ const codeMessages = {
   conflict: '操作与当前状态冲突，请刷新后重试。',
   insufficient_points: '积分不足，请先充值或兑换积分。',
   image_access_required: '当前账号未开通生图功能，请查看会员权益或联系站点客服。',
+  storage_not_configured: '本站未配置对象存储，暂不能生图，请联系站点管理员',
   idempotency_conflict: '本次提交与之前的一次提交冲突，请重新发起。',
   not_found: '接口或记录不存在，该功能可能尚未开通。',
   forbidden: '当前账号没有此项权限。',

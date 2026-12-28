@@ -202,6 +202,7 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 	s.updateRoutes(mux, platform, protect)
 	s.extendedAdmin(mux, platform, protect)
 	s.alertingRoutes(mux, platform, protect)
+	s.storageRoutes(mux, platform, protect)
 	s.moderationRoutes(mux, platform, protect)
 	s.management(mux, platform, protect)
 	s.systemManagement(mux, platform, protect)

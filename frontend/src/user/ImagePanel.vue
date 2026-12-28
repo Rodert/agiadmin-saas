@@ -113,7 +113,11 @@ async function submit() {
     poll(result.task_no)
   } catch (e) {
     submitting.value = false
-    error.value = e.message
+    // 租户未配置对象存储时后端禁用生图（403 storage_not_configured）：
+    // 给用户明确说法，不用后端原文/通用权限提示。
+    error.value = e.code === 'storage_not_configured'
+      ? '本站未配置对象存储，暂不能生图，请联系站点管理员'
+      : e.message
   }
 }
 

@@ -728,7 +728,7 @@
         ],
         "summary": "受理生图并冻结双方积分",
         "operationId": "submitImage",
-        "description": "每次生成按规格计价，张数还受规格上限约束。受理后冻结模型、渠道调用参数和报价，同键更改参数返回 409 idempotency_conflict。任一账户余额不足返回 409 insufficient_points。同租户、用户、操作、键及参数重放返回已有任务，created 为 false。内容审核：冻结/扣费前按平台词典审核，命中返回 400 content_blocked（含 message 拒绝原因），不生成不扣费并记拦截日志。",
+        "description": "每次生成按规格计价，张数还受规格上限约束。受理后冻结模型、渠道调用参数和报价，同键更改参数返回 409 idempotency_conflict。任一账户余额不足返回 409 insufficient_points。同租户、用户、操作、键及参数重放返回已有任务，created 为 false。内容审核：冻结/扣费前按平台词典审核，命中返回 400 content_blocked（含 message 拒绝原因），不生成不扣费并记拦截日志。对象存储：受理前检查本站已配置自有对象存储（R2/OSS/S3），未配置返回 403 storage_not_configured，不冻结不扣费；生成结果由 worker 上传到租户桶，任务详情 results[].url 为租户桶公开 URL。",
         "x-route-scopes": [
           "tenant"
         ],
@@ -782,7 +782,7 @@
             "$ref": "#/components/responses/Error401"
           },
           "403": {
-            "description": "无权限或模型未定价（error=model_not_priced）",
+            "description": "无权限、模型未定价（error=model_not_priced）或本站未配置对象存储（error=storage_not_configured，不扣费）",
             "content": {
               "application/json": {
                 "schema": {
@@ -7339,7 +7339,7 @@
         ],
         "summary": "对话补全（OpenAI/Grok/DeepSeek）",
         "operationId": "postV1ChatCompletions",
-        "description": "Claude 模型不能走此入口（404）。stream=true 为完整结果一次性 SSE 单 chunk，非真流式。成功双账扣分并落会话；上游失败不扣分。内容审核：冻结/扣费前按平台词典审核，命中返回 400 content_blocked（含 message 拒绝原因），不生成不扣费并记拦截日志。",
+        "description": "Claude 模型不能走此入口（404）。stream=true 为完整结果一次性 SSE 单 chunk，非真流式。成功双账扣分并落会话；上游失败不扣分。内容审核：冻结/扣费前按平台词典审核，命中返回 400 content_blocked（含 message 拒绝原因），不生成不扣费并记拦截日志。对象存储：受理前检查本站已配置自有对象存储（R2/OSS/S3），未配置返回 403 storage_not_configured，不冻结不扣费；生成结果由 worker 上传到租户桶，任务详情 results[].url 为租户桶公开 URL。",
         "x-route-scopes": [
           "tenant"
         ],
@@ -7464,7 +7464,7 @@
             "$ref": "#/components/responses/Error401"
           },
           "403": {
-            "description": "无权限或模型未定价（error=model_not_priced）",
+            "description": "无权限、模型未定价（error=model_not_priced）或本站未配置对象存储（error=storage_not_configured，不扣费）",
             "content": {
               "application/json": {
                 "schema": {
@@ -7733,7 +7733,7 @@
         ],
         "summary": "对话（Claude 入口）",
         "operationId": "postV1Messages",
-        "description": "仅 Claude 模型。当前与 chat/completions 共用同一请求/响应形状，非 Anthropic 原生形状。stream=true 为一次性 SSE。内容审核：冻结/扣费前按平台词典审核，命中返回 400 content_blocked（含 message 拒绝原因），不生成不扣费并记拦截日志。",
+        "description": "仅 Claude 模型。当前与 chat/completions 共用同一请求/响应形状，非 Anthropic 原生形状。stream=true 为一次性 SSE。内容审核：冻结/扣费前按平台词典审核，命中返回 400 content_blocked（含 message 拒绝原因），不生成不扣费并记拦截日志。对象存储：受理前检查本站已配置自有对象存储（R2/OSS/S3），未配置返回 403 storage_not_configured，不冻结不扣费；生成结果由 worker 上传到租户桶，任务详情 results[].url 为租户桶公开 URL。",
         "x-route-scopes": [
           "tenant"
         ],
@@ -8103,7 +8103,7 @@
         ],
         "summary": "对话（OpenAI Responses 入口）",
         "operationId": "postV1Responses",
-        "description": "仅 OpenAI 模型。当前与 chat/completions 共用同一请求/响应形状，非 Responses 原生形状。stream=true 为一次性 SSE。内容审核：冻结/扣费前按平台词典审核，命中返回 400 content_blocked（含 message 拒绝原因），不生成不扣费并记拦截日志。",
+        "description": "仅 OpenAI 模型。当前与 chat/completions 共用同一请求/响应形状，非 Responses 原生形状。stream=true 为一次性 SSE。内容审核：冻结/扣费前按平台词典审核，命中返回 400 content_blocked（含 message 拒绝原因），不生成不扣费并记拦截日志。对象存储：受理前检查本站已配置自有对象存储（R2/OSS/S3），未配置返回 403 storage_not_configured，不冻结不扣费；生成结果由 worker 上传到租户桶，任务详情 results[].url 为租户桶公开 URL。",
         "x-route-scopes": [
           "tenant"
         ],
@@ -10210,7 +10210,7 @@
         ],
         "summary": "分页查询各租户存储配置与占用",
         "operationId": "getV1AdminTenant-storage",
-        "description": "权限键 tenant-storage，仅平台后台。关联租户列表返回存储配置状态（configured/default）、配额/占用、保留天数、资产转存计数与 OSS 状态；OSS 转存未接线且库中不存密钥，oss.status=not_wired、密钥仅掩码字段不回显明文。每次查看按返回租户写 content_access_log 审计（resource_type=tenant_storage）。",
+        "description": "权限键 tenant-storage，仅平台后台。关联租户列表返回存储配置状态（configured/default）、配额/占用、保留天数、资产转存计数与 OSS 状态；oss 返回租户自配对象存储的真实 provider/endpoint/bucket/public_base_url/region/path_style，oss.status=configured|not_configured；access_key 仅掩码、secret 仅 secret_configured 标记，永不回显明文（库中 AES-GCM 加密存储）。每次查看按返回租户写 content_access_log 审计（resource_type=tenant_storage）。",
         "x-route-scopes": [
           "platform"
         ],
@@ -10325,6 +10325,462 @@
           }
         },
         "x-permission": "tenant-storage"
+      }
+    },
+    "/v1/admin/tenant-storage/config": {
+      "get": {
+        "tags": [
+          "后台运营"
+        ],
+        "summary": "查询本站对象存储配置",
+        "operationId": "getTenantStorageConfig",
+        "description": "权限键 tenant-storage，仅租户后台。返回本站 R2/OSS/S3 配置：access_key 仅掩码、secret 仅 secret_configured 标记，永不回显明文；configured 表示可受理生图。附带 quota_bytes/used_bytes/retention_days。",
+        "x-route-scopes": [
+          "tenant"
+        ],
+        "servers": [
+          {
+            "url": "http://demo.localhost:10011",
+            "description": "开发租户子域名，可替换为已验证的租户独立域名"
+          },
+          {
+            "url": "http://localhost:10011/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {
+              "tenantId": {
+                "default": "1",
+                "description": "当前租户的实际 ID"
+              }
+            }
+          }
+        ],
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "configured": {
+                      "type": "boolean",
+                      "description": "是否已完整配置（生图受理门槛）"
+                    },
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "r2",
+                        "oss",
+                        "s3"
+                      ]
+                    },
+                    "endpoint": {
+                      "type": "string"
+                    },
+                    "bucket": {
+                      "type": "string"
+                    },
+                    "access_key_masked": {
+                      "type": "string",
+                      "description": "Access Key 掩码，永不回显明文"
+                    },
+                    "secret_configured": {
+                      "type": "boolean",
+                      "description": "Secret 是否已保存（加密存储，永不回显）"
+                    },
+                    "public_base_url": {
+                      "type": "string"
+                    },
+                    "region": {
+                      "type": "string"
+                    },
+                    "path_style": {
+                      "type": "boolean"
+                    },
+                    "quota_bytes": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "used_bytes": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "retention_days": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-permission": "tenant-storage"
+      },
+      "put": {
+        "tags": [
+          "后台运营"
+        ],
+        "summary": "保存本站对象存储配置",
+        "operationId": "saveTenantStorageConfig",
+        "description": "权限键 tenant-storage-write，仅租户后台。secret 以 AES-256-GCM 加密存储（密钥源 TOKEN_SECRET，与兑换码同一方案）。access_key_id/secret_access_key 留空保留已存值；provider/endpoint/bucket/access_key_id/secret_access_key 全空表示清除配置（回到未配置，生图将被拦截）。配置不完整返回 400 invalid_storage_config（message 指明字段）。成功返回与 GET 相同的掩码视图。",
+        "x-route-scopes": [
+          "tenant"
+        ],
+        "servers": [
+          {
+            "url": "http://demo.localhost:10011",
+            "description": "开发租户子域名，可替换为已验证的租户独立域名"
+          },
+          {
+            "url": "http://localhost:10011/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {
+              "tenantId": {
+                "default": "1",
+                "description": "当前租户的实际 ID"
+              }
+            }
+          }
+        ],
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "配置不完整或测试连接失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "invalid_storage_config | storage_test_failed"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "description": "上游 HTTP 状态（storage_test_failed 时）"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "configured": {
+                      "type": "boolean",
+                      "description": "是否已完整配置（生图受理门槛）"
+                    },
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "r2",
+                        "oss",
+                        "s3"
+                      ]
+                    },
+                    "endpoint": {
+                      "type": "string"
+                    },
+                    "bucket": {
+                      "type": "string"
+                    },
+                    "access_key_masked": {
+                      "type": "string",
+                      "description": "Access Key 掩码，永不回显明文"
+                    },
+                    "secret_configured": {
+                      "type": "boolean",
+                      "description": "Secret 是否已保存（加密存储，永不回显）"
+                    },
+                    "public_base_url": {
+                      "type": "string"
+                    },
+                    "region": {
+                      "type": "string"
+                    },
+                    "path_style": {
+                      "type": "boolean"
+                    },
+                    "quota_bytes": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "used_bytes": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "retention_days": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-permission": "tenant-storage-write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "r2",
+                      "oss",
+                      "s3"
+                    ],
+                    "description": "空表单（provider/endpoint/bucket/access_key_id/secret_access_key 全空）表示清除配置"
+                  },
+                  "endpoint": {
+                    "type": "string",
+                    "description": "S3 兼容端点，如 https://<account>.r2.cloudflarestorage.com 或 https://s3.oss-cn-hangzhou.aliyuncs.com"
+                  },
+                  "bucket": {
+                    "type": "string"
+                  },
+                  "access_key_id": {
+                    "type": "string",
+                    "description": "留空保留已存值"
+                  },
+                  "secret_access_key": {
+                    "type": "string",
+                    "description": "留空保留已存值；保存后加密存储、永不回显"
+                  },
+                  "public_base_url": {
+                    "type": "string",
+                    "description": "图片公开访问域名；R2 必填，OSS/S3 留空按桶域名推导"
+                  },
+                  "region": {
+                    "type": "string",
+                    "description": "签名区域，默认 auto（R2 用 auto，OSS 填桶所在区域如 cn-hangzhou）"
+                  },
+                  "path_style": {
+                    "type": "boolean",
+                    "description": "true=path-style（endpoint/bucket/key），false=虚拟主机风格"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/tenant-storage/test": {
+      "post": {
+        "tags": [
+          "后台运营"
+        ],
+        "summary": "测试本站对象存储连接",
+        "operationId": "testTenantStorageConfig",
+        "description": "权限键 tenant-storage-write，仅租户后台。对提交的配置（access_key_id/secret_access_key 留空用已存值；空 body 用已存配置）做 S3 SigV4 写入-HEAD-删除探针，验证凭据、桶与读写删权限。成功返回 ok/provider/bucket；失败返回 400 storage_test_failed（含上游状态与错误信息，不含密钥）。",
+        "x-route-scopes": [
+          "tenant"
+        ],
+        "servers": [
+          {
+            "url": "http://demo.localhost:10011",
+            "description": "开发租户子域名，可替换为已验证的租户独立域名"
+          },
+          {
+            "url": "http://localhost:10011/t/{tenantId}",
+            "description": "开发平台域名下的租户路径",
+            "variables": {
+              "tenantId": {
+                "default": "1",
+                "description": "当前租户的实际 ID"
+              }
+            }
+          }
+        ],
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "配置不完整或测试连接失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "invalid_storage_config | storage_test_failed"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "description": "上游 HTTP 状态（storage_test_failed 时）"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "bucket": {
+                      "type": "string"
+                    },
+                    "public_base_url": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-permission": "tenant-storage-write",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "r2",
+                      "oss",
+                      "s3"
+                    ],
+                    "description": "空表单（provider/endpoint/bucket/access_key_id/secret_access_key 全空）表示清除配置"
+                  },
+                  "endpoint": {
+                    "type": "string",
+                    "description": "S3 兼容端点，如 https://<account>.r2.cloudflarestorage.com 或 https://s3.oss-cn-hangzhou.aliyuncs.com"
+                  },
+                  "bucket": {
+                    "type": "string"
+                  },
+                  "access_key_id": {
+                    "type": "string",
+                    "description": "留空保留已存值"
+                  },
+                  "secret_access_key": {
+                    "type": "string",
+                    "description": "留空保留已存值；保存后加密存储、永不回显"
+                  },
+                  "public_base_url": {
+                    "type": "string",
+                    "description": "图片公开访问域名；R2 必填，OSS/S3 留空按桶域名推导"
+                  },
+                  "region": {
+                    "type": "string",
+                    "description": "签名区域，默认 auto（R2 用 auto，OSS 填桶所在区域如 cn-hangzhou）"
+                  },
+                  "path_style": {
+                    "type": "boolean",
+                    "description": "true=path-style（endpoint/bucket/key），false=虚拟主机风格"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/admin/pricing": {
@@ -12151,6 +12607,10 @@
           },
           "object_key": {
             "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "租户对象存储中的公开 URL（transfer_status=done 时）"
           }
         },
         "required": [
