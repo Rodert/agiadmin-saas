@@ -110,6 +110,32 @@
   `/v1/chat/completions` 共用同一请求/响应形状（OpenAI 风格
   `model`+`messages` 入、chat.completion 出），不是两家原生协议形状。
 
+## 模型枚举目录（重要枚举集中维护）
+
+- 主流厂商与模型系列集中枚举在 `backend/internal/modelhub/catalog.go`
+  的 `modelCatalog` 列表：一条一条写厂商、系列、模型名匹配模式
+  （prefix 前缀 / contains 包含）、应用类型（chat/image/video/audio/
+  embedding/rerank/other）、本系统是否支持与备注。覆盖 OpenAI、Claude、
+  Gemini、Grok、DeepSeek、千问、MiniMax、豆包及可灵、即梦、智谱、
+  Kimi、文心、混元、星火、阶跃、零一、百川、商汤、FLUX、Midjourney、
+  Runway、Llama、Mistral、Cohere 等市面主流模型。
+- 识别优先级：上游 `/v1/models` 元数据（type/capabilities/modalities/
+  endpoints）优先；无元数据时按目录顺序匹配模型名，顺序即优先级，
+  具体类型（生图/视频/音频/向量）排在同厂商对话通用规则之前
+  （如 `gpt-image` 在 `gpt-` 之前、`qwen-image` 在 `qwen` 之前），
+  避免多模态对话误判生图。目录未命中的模型默认按对话导入，管理员
+  仍可在导入弹窗逐行改类型。本系统当前只支持对话与生图导入，
+  视频/音频/向量/重排等标记暂不支持、弹窗禁用勾选。
+- 增减方法：直接改 `catalog.go` 列表（新条目注意排在会被它遮住的
+  通用规则之前），补 `catalog_test.go` 代表模型，同步本节与
+  `vision.md`，整批提交随版本更新生效。
+- 平台后台「模型服务 → 模型目录」只读查看本目录（按厂商分组、
+  可搜索），暂不允许在后台修改；接口 `GET /v1/admin/model-catalog`，
+  权限键 `model-catalog`，仅平台管理员。
+- 通用规则：后续重要枚举和配置都按这种形式做——集中成枚举目录
+  文件维护、文档标注位置与增减方法、平台后台只读查看，暂不做
+  后台编辑。
+
 ## API Key
 
 - 只给普通用户创建（租户要用 API 自行注册普通用户账号）。明文仅创建时返回

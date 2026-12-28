@@ -222,6 +222,10 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 		reply(w, 200, map[string]any{"scope": area, "role": actor.Access.Roles[0], "items": menuTree(items), "permissions": permissions})
 	}))
 	if platform {
+		// 模型枚举目录只读查看（枚举在 modelhub/catalog.go 维护，后台不编辑）。
+		mux.HandleFunc("GET /v1/admin/model-catalog", protect("model-catalog", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
+			reply(w, http.StatusOK, modelhub.ModelCatalog())
+		}))
 		mux.HandleFunc("GET /v1/admin/channels", protect("channels", func(w http.ResponseWriter, r *http.Request, _ int64, _ adminActor) {
 			items, err := modelhub.ListChannels(r.Context(), s.db)
 			if err != nil {

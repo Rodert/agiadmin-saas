@@ -8,30 +8,22 @@ import (
 // Model classification for the fetch-models import dialog: every upstream
 // model is labelled chat or image so the admin does not have to fix each
 // row by hand. Upstream metadata wins when present; otherwise the model
-// name is matched against the keyword lists below. Video models are
-// reported as unsupported because this system has no video app yet.
-
-var imageNameKeywords = []string{
-	"image", "dall-e", "dalle", "imagen", "flux", "stable-diffusion",
-	"sdxl", "midjourney", "mj-", "ideogram", "recraft", "seedream",
-	"jimeng", "即梦", "wanx", "通义万相", "cogview", "kolors",
-	"playground-v", "gpt-image", "imagegen", "text-to-image", "t2i",
-}
-
-var videoNameKeywords = []string{
-	"sora", "veo", "kling", "runway", "pika", "hailuo", "luma",
-	"text-to-video", "t2v", "video",
-}
+// name is matched against the model catalog enum (catalog.go, the single
+// maintained list of mainstream vendors/series). Non chat/image types
+// (video/audio/embedding/rerank/other) are reported unsupported because
+// this system only imports chat and image models today.
 
 // classifyModel returns (appCode, supported). appCode is "chat" or
-// "image"; supported is false for video models.
+// "image"; supported is false for other catalog types.
 func classifyModel(id string, metadata []string) (string, bool) {
 	for _, hint := range metadata {
 		h := strings.ToLower(strings.TrimSpace(hint))
 		switch {
 		case h == "":
 			continue
-		case strings.Contains(h, "video"):
+		case strings.Contains(h, "video") || strings.Contains(h, "audio") ||
+			strings.Contains(h, "embedding") || strings.Contains(h, "rerank") ||
+			strings.Contains(h, "speech") || strings.Contains(h, "transcription"):
 			return "chat", false
 		case strings.Contains(h, "image") || strings.Contains(h, "text-to-image") || h == "t2i":
 			return "image", true
@@ -39,16 +31,11 @@ func classifyModel(id string, metadata []string) (string, bool) {
 			return "chat", true
 		}
 	}
-	name := strings.ToLower(id)
-	for _, kw := range videoNameKeywords {
-		if strings.Contains(name, kw) {
-			return "chat", false
+	if entry, ok := LookupModel(id); ok {
+		if entry.Supported {
+			return entry.AppType, true
 		}
-	}
-	for _, kw := range imageNameKeywords {
-		if strings.Contains(name, kw) {
-			return "image", true
-		}
+		return "chat", false
 	}
 	return "chat", true
 }

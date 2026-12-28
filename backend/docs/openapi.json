@@ -2567,6 +2567,39 @@
         }
       }
     },
+    "/v1/admin/model-catalog": {
+      "get": {
+        "tags": [
+          "模型目录"
+        ],
+        "summary": "查询模型枚举目录（只读）",
+        "operationId": "getModelCatalog",
+        "description": "权限键 model-catalog。枚举在 backend/internal/modelhub/catalog.go 维护，后台只读。",
+        "x-route-scopes": [
+          "platform"
+        ],
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "x-permission": "model-catalog"
+      }
+    },
     "/v1/admin/channels": {
       "get": {
         "tags": [
