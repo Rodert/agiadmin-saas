@@ -167,7 +167,7 @@ async function saveTenant() {
 <template>
   <section class="panel">
     <div class="panel-head">
-      <p v-if="platform">一模型一份价，多渠道共用：供货价、零售默认价与计费模式在这里设置。渠道与模型关系在「模型渠道」管理。</p>
+      <p v-if="platform">一模型一份价，多渠道共用：供货价、零售默认价与计费模式在这里设置。渠道与模型关系在「模型渠道」管理。供货价或零售价未设置（为 0）的模型标记「未定价」，用户端不可见、不可调用，补价后自动生效。</p>
       <p v-else>设置本站生图模型的零售积分（每张），不影响其他租户。</p>
       <span class="head-actions">
         <template v-if="platform && canWrite">
@@ -190,7 +190,7 @@ async function saveTenant() {
       <thead><tr><th>模型</th><th>应用</th><th>计费模式</th><th>供货价</th><th>零售默认价</th><th>渠道</th><th class="right">操作</th></tr></thead>
       <tbody>
         <tr v-for="row in rows" :key="row.id">
-          <td>{{ row.public_model }}</td>
+          <td>{{ row.public_model }} <span v-if="!row.priced" class="tag tag-danger">未定价 · 用户不可见</span></td>
           <td>{{ apps[row.app_code] || row.app_code }}</td>
           <td>{{ modeLabel(row) }}</td>
           <td>{{ supplyText(row) }}</td>

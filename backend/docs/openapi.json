@@ -782,7 +782,19 @@
             "$ref": "#/components/responses/Error401"
           },
           "403": {
-            "$ref": "#/components/responses/Error403"
+            "description": "无权限或模型未定价（error=model_not_priced）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/Error404"
@@ -5590,7 +5602,7 @@
         ],
         "summary": "查询可用模型列表",
         "operationId": "getV1Models",
-        "description": "按对外模型去重。注意：当前响应仍含 default_supply 供货价（已知问题）。",
+        "description": "按对外模型去重。未定价模型（有效供货价或零售价不大于 0，含 price_rule 覆盖）不返回；响应不含供货价。",
         "x-route-scopes": [
           "tenant"
         ],
@@ -5661,9 +5673,6 @@
                         "type": "string"
                       },
                       "default_retail": {
-                        "type": "string"
-                      },
-                      "default_supply": {
                         "type": "string"
                       },
                       "price_json": {
@@ -7455,7 +7464,19 @@
             "$ref": "#/components/responses/Error401"
           },
           "403": {
-            "$ref": "#/components/responses/Error403"
+            "description": "无权限或模型未定价（error=model_not_priced）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/Error404"

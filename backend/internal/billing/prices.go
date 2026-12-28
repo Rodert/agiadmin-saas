@@ -25,6 +25,9 @@ func ImagePrices(ctx context.Context, db *gorm.DB, tenantID int64) ([]ImagePrice
 	}
 	prices := make([]ImagePrice, 0, len(models))
 	for _, model := range models {
+		if !model.Priced {
+			continue // unpriced models stay hidden from users
+		}
 		prices = append(prices, ImagePrice{SpecID: model.SpecID, Model: model.Model, SpecCode: model.SpecCode, Retail: model.Retail})
 	}
 	return prices, nil

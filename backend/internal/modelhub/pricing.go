@@ -2,10 +2,17 @@ package modelhub
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"strconv"
 	"strings"
 )
+
+// ErrModelNotPriced rejects calls to a model whose effective supply or
+// retail price is not configured above zero. Unpriced models are hidden
+// from user/API model lists and must never reach the upstream, so a
+// freshly imported model (prices default to 0) cannot be used for free.
+var ErrModelNotPriced = errors.New("model is not priced")
 
 // Billing modes, set by the platform admin per model spec. Supply and
 // retail always share the same mode. Chat models use usage or per_request;
@@ -110,6 +117,42 @@ func pointsValue(raw string) float64 {
 	return value
 }
 
+// hasUnitPrices reports whether per-key unit prices were actually filled
+// in. The pricing page always submits every key, zeros included, so an
+// all-zero map means "not filled" and the default rate applies.
+func hasUnitPrices(prices map[string]float64) bool {
+	for _, value := range prices {
+		if value > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// sidePriced is the minimum priced check for one side (supply or retail)
+// under usage billing: filled unit prices must price both input and
+// output above zero (otherwise one direction is free); with no unit
+// prices the default per-1k rate must be above zero.
+func sidePriced(defaultRate string, prices map[string]float64) bool {
+	if hasUnitPrices(prices) {
+		return prices["input"] > 0 && prices["output"] > 0
+	}
+	return pointsValue(defaultRate) > 0
+}
+
+// Priced reports whether both sides of the price are configured above
+// zero, so the model may be shown to users and called. Flat modes
+// (per_request/per_image) need both flat prices above zero; usage mode
+// needs each side priced per sidePriced. Callers pass effective prices
+// (price_rule overrides already resolved into the defaults).
+func (p ChatPrice) Priced() bool {
+	if p.BillingMode == BillingPerRequest || p.BillingMode == BillingPerImage {
+		return pointsValue(p.DefaultSupply) > 0 && pointsValue(p.DefaultRetail) > 0
+	}
+	return sidePriced(p.DefaultSupply, p.SupplyPrices) &&
+		sidePriced(p.DefaultRetail, p.RetailPrices)
+}
+
 func ceilPoints(value float64) float64 {
 	if value <= 0 {
 		return 0
@@ -132,7 +175,7 @@ func PriceChat(price ChatPrice, usage Usage) (retail, supply float64) {
 		return ceilPoints(pointsValue(price.DefaultRetail)),
 			ceilPoints(pointsValue(price.DefaultSupply))
 	}
-	if len(price.RetailPrices) > 0 {
+	if hasUnitPrices(price.RetailPrices) {
 		retail = usagePoints(price.RetailPrices, usage)
 	} else {
 		total := usage.Total()
@@ -142,7 +185,7 @@ func PriceChat(price ChatPrice, usage Usage) (retail, supply float64) {
 		retail = pointsValue(price.DefaultRetail) * total / 1000
 	}
 	switch {
-	case len(price.SupplyPrices) > 0:
+	case hasUnitPrices(price.SupplyPrices):
 		supply = usagePoints(price.SupplyPrices, usage)
 	case pointsValue(price.DefaultRetail) > 0:
 		// No explicit supply unit prices: scale retail by the default ratio.
@@ -172,13 +215,13 @@ func EstimateChatPoints(price ChatPrice, inputChars, maxTokens int) (retail, sup
 		Cache: float64(inputChars), Thinking: float64(maxTokens)}
 	// Thinking/cache only count when explicitly priced; otherwise the
 	// default-rate fallback below would double-count them.
-	if len(price.RetailPrices) > 0 {
+	if hasUnitPrices(price.RetailPrices) {
 		retail = usagePoints(price.RetailPrices, usage)
 	} else {
 		retail = pointsValue(price.DefaultRetail) * (usage.Input + usage.Output) / 1000
 	}
 	switch {
-	case len(price.SupplyPrices) > 0:
+	case hasUnitPrices(price.SupplyPrices):
 		supply = usagePoints(price.SupplyPrices, usage)
 	case pointsValue(price.DefaultRetail) > 0:
 		supply = retail * pointsValue(price.DefaultSupply) / pointsValue(price.DefaultRetail)
@@ -206,12 +249,12 @@ func EstimateImageUsagePoints(price ChatPrice, promptChars, count int) (retail, 
 	}
 	tokens := float64(promptChars/4 + 8192*count)
 	usage := Usage{Input: tokens}
-	if len(price.RetailPrices) > 0 {
+	if hasUnitPrices(price.RetailPrices) {
 		retail = usagePoints(price.RetailPrices, usage)
 	} else {
 		retail = pointsValue(price.DefaultRetail) * tokens / 1000
 	}
-	if len(price.SupplyPrices) > 0 {
+	if hasUnitPrices(price.SupplyPrices) {
 		supply = usagePoints(price.SupplyPrices, usage)
 	} else if pointsValue(price.DefaultRetail) > 0 {
 		supply = retail * pointsValue(price.DefaultSupply) / pointsValue(price.DefaultRetail)

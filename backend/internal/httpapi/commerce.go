@@ -126,7 +126,7 @@ func (s *server) listModels(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	models, err := modelhub.ListAvailableModels(r.Context(), s.db)
+	models, err := modelhub.ListAvailableModels(r.Context(), s.db, site(r).ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return

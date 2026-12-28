@@ -21,8 +21,11 @@ type ModelPrice struct {
 	PriceJSON       string `json:"price_json,omitempty"`
 	SupplyPriceJSON string `json:"supply_price_json,omitempty"`
 	MaxQuantity     int    `json:"max_quantity"`
-	ChannelCount    int64  `json:"channel_count"`
-	Channels        string `json:"channels,omitempty"`
+	// Priced is false when supply or retail is not above zero; such
+	// models are hidden from users until priced here.
+	Priced       bool   `json:"priced"`
+	ChannelCount int64  `json:"channel_count"`
+	Channels     string `json:"channels,omitempty"`
 }
 
 // PricingChannel is one channel selectable for upstream price sync.
@@ -54,6 +57,11 @@ func ListModelPrices(ctx context.Context, db *gorm.DB) (PricingPage, error) {
 	 GROUP BY p.id ORDER BY p.app_code,p.public_model`).Scan(&page.Items).Error
 	if err != nil {
 		return page, err
+	}
+	for i := range page.Items {
+		item := &page.Items[i]
+		item.Priced = ParseChatPrice(item.BillingMode, item.DefaultSupply, item.DefaultRetail,
+			item.PriceJSON, item.SupplyPriceJSON).Priced()
 	}
 	err = db.WithContext(ctx).Raw(`SELECT c.id,c.code,c.name,
 	 (SELECT COUNT(*) FROM channel_spec s WHERE s.channel_id=c.id) AS model_count

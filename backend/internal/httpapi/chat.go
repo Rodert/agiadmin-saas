@@ -87,8 +87,12 @@ func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		reply(w, 404, map[string]string{"error": "model_not_found_for_protocol"})
 		return
 	}
-	pricing, route, err := modelhub.PricingFor(r.Context(), s.db, in.Model, vendor)
+	pricing, route, err := modelhub.PricingFor(r.Context(), s.db, user.TenantID, in.Model, vendor)
 	if err != nil {
+		if errors.Is(err, modelhub.ErrModelNotPriced) {
+			reply(w, 403, map[string]string{"error": "model_not_priced"})
+			return
+		}
 		reply(w, 404, map[string]string{"error": "model_not_found_for_protocol"})
 		return
 	}
@@ -135,7 +139,9 @@ func (s *server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	retail, supply := modelhub.PriceChat(result.Pricing, result.Usage)
+	// Settle with the effective pricing resolved before the call
+	// (price_rule overrides included), not the raw route defaults.
+	retail, supply := modelhub.PriceChat(pricing, result.Usage)
 	// Settlement is capped at the reservation (billing.FinalizeTx requires
 	// actual <= reserved); the unused part returns to available.
 	retail = math.Min(retail, reservation.Retail)

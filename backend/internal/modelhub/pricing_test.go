@@ -74,3 +74,58 @@ func TestBillingModesNeverCross(t *testing.T) {
 		t.Fatal("meter unit must derive from billing mode")
 	}
 }
+
+func TestChatPricePriced(t *testing.T) {
+	cases := []struct {
+		name  string
+		price ChatPrice
+		want  bool
+	}{
+		{"per_request zero", ParseChatPrice(BillingPerRequest, "0", "0", "", ""), false},
+		{"per_request supply only", ParseChatPrice(BillingPerRequest, "5", "0", "", ""), false},
+		{"per_request priced", ParseChatPrice(BillingPerRequest, "5", "10", "", ""), true},
+		{"per_image zero retail", ParseChatPrice(BillingPerImage, "3", "0", "", ""), false},
+		{"per_image priced", ParseChatPrice(BillingPerImage, "3", "5", "", ""), true},
+		{"usage defaults zero", ParseChatPrice(BillingUsage, "0", "0", "", ""), false},
+		{"usage defaults priced", ParseChatPrice(BillingUsage, "2", "3", "", ""), true},
+		{"usage zero detail falls back to defaults", ParseChatPrice(BillingUsage, "2", "3",
+			`{"input":0,"output":0,"cache":0,"thinking":0,"tool":0}`,
+			`{"input":0,"output":0,"cache":0,"thinking":0,"tool":0}`), true},
+		{"usage detail priced", ParseChatPrice(BillingUsage, "0", "0",
+			`{"input":10,"output":20}`, `{"input":5,"output":10}`), true},
+		{"usage detail missing output", ParseChatPrice(BillingUsage, "0", "0",
+			`{"input":10}`, `{"input":5,"output":10}`), false},
+		{"usage supply unpriced", ParseChatPrice(BillingUsage, "0", "3", "", ""), false},
+		{"demo seed chat", ParseChatPrice(BillingUsage, "2", "3", "", ""), true},
+		{"demo seed image", ParseChatPrice(BillingPerImage, "3", "5", "", ""), true},
+	}
+	for _, tc := range cases {
+		if got := tc.price.Priced(); got != tc.want {
+			t.Errorf("%s: Priced()=%v want %v", tc.name, got, tc.want)
+		}
+	}
+	// All-zero detail prices mean "not filled": the default rate applies.
+	price := ParseChatPrice(BillingUsage, "2", "4",
+		`{"input":0,"output":0}`, `{"input":0,"output":0}`)
+	retail, supply := PriceChat(price, Usage{Input: 1500, Output: 500})
+	if retail != 8 || supply != 4 {
+		t.Fatalf("zero-detail fallback = retail %v supply %v; want 8/4", retail, supply)
+	}
+}
+
+func TestModelPricedOverrides(t *testing.T) {
+	str := func(v string) *string { return &v }
+	if modelPriced(BillingPerImage, "0", "0", nil, nil, "", "") {
+		t.Fatal("zero defaults without overrides must be unpriced")
+	}
+	if !modelPriced(BillingPerImage, "0", "0", str("3"), str("5"), "", "") {
+		t.Fatal("positive overrides must make the model priced")
+	}
+	if modelPriced(BillingPerImage, "3", "5", nil, str("0"), "", "") {
+		t.Fatal("explicit zero retail override must be unpriced")
+	}
+	if !modelPriced(BillingUsage, "0", "0", nil, nil,
+		`{"input":10,"output":20}`, `{"input":5,"output":10}`) {
+		t.Fatal("usage detail prices must count as priced")
+	}
+}
