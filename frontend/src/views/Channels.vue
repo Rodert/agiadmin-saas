@@ -27,7 +27,7 @@ const protocols = [
   { value: 'grok', label: 'Grok', endpoint: 'https://api.x.ai/v1' },
   { value: 'deepseek', label: 'DeepSeek', endpoint: 'https://api.deepseek.com' },
 ]
-const apps = [{ value: 'chat', label: '对话' }, { value: 'image', label: '生图' }]
+const apps = [{ value: 'chat', label: '对话' }, { value: 'image', label: '生图' }, { value: 'video', label: '视频' }]
 const protocolOf = (channel) => channel.vendor || channel.provider_type || ''
 const protocolLabel = (channel) => protocolOf(channel) === 'demo' ? '演示渠道' : protocols.find(p => p.value === protocolOf(channel))?.label || protocolOf(channel) || '—'
 const appLabel = (value) => apps.find(a => a.value === value)?.label || value || '—'
@@ -177,7 +177,7 @@ async function fetchModels(channel) {
         selected: false,
         // Pre-fill from the backend's inferred type (chat/image); the
         // admin can still change each row or batch-apply the default.
-        app_code: ['chat', 'image'].includes(item?.app_code) ? item.app_code : defaults.value.app_code,
+        app_code: ['chat', 'image', 'video'].includes(item?.app_code) ? item.app_code : defaults.value.app_code,
         supported: item?.supported !== false,
         priority: defaults.value.priority, weight: defaults.value.weight,
       }
@@ -196,16 +196,22 @@ function applyDefaults() {
   })
 }
 const setAllVisible = (value) => visibleFetched.value.forEach(row => {
-  if (row.supported && !importedKeys.value.has(row.upstream_model)) row.selected = value
+  if (!importedKeys.value.has(row.upstream_model)) row.selected = value
 })
 const invertVisible = () => visibleFetched.value.forEach(row => {
-  if (row.supported && !importedKeys.value.has(row.upstream_model)) row.selected = !row.selected
+  if (!importedKeys.value.has(row.upstream_model)) row.selected = !row.selected
 })
 
 async function importModels() {
   if (!chosen.value.length) { error.value = '请至少勾选一个模型。'; return }
   for (const row of chosen.value) {
     if (!row.model.trim()) { error.value = `上游模型 ${row.upstream_model} 的对外模型名不能为空。`; return }
+  }
+  // 视频应用尚未接通：选视频的行明确拦截，不静默改成对话。
+  const videoRows = chosen.value.filter(row => row.app_code === 'video')
+  if (videoRows.length) {
+    error.value = `视频应用暂不支持，以下模型类型选了视频，不能导入：${videoRows.map(row => row.upstream_model).join('、')}。请改成对话或生图，或取消勾选后再导入。`
+    return
   }
   busy.value = true
   error.value = ''
@@ -405,18 +411,18 @@ onMounted(() => loadChannels(false))
       <label>权重<ElInput v-model.number="defaults.weight" type="number" min="1" /></label>
       <ElButton @click="applyDefaults">应用到已选</ElButton>
     </div>
-    <p class="muted small">应用类型已按上游元数据/模型名自动识别，可逐行修改；视频类模型暂不支持导入。导入只建立渠道与模型关系；供货价、零售价与计费模式在「价格管理」中按模型设置（一模型一份价）。</p>
+    <p class="muted small">应用类型已按上游元数据/模型名自动识别为初始值，可逐行手动修改（对话/生图/视频），以你的选择为准导入；视频应用暂未接通，类型选视频的行会被拦截并提示，不能导入。导入只建立渠道与模型关系；供货价、零售价与计费模式在「价格管理」中按模型设置（一模型一份价）。</p>
     <div class="import-list">
       <table class="simple-table">
         <thead><tr><th></th><th>对外模型名（可改）</th><th>上游模型名（原名）</th><th>应用</th><th>优先级</th><th>权重</th></tr></thead>
         <tbody>
           <tr v-for="row in visibleFetched" :key="row.upstream_model">
-            <td><input v-model="row.selected" type="checkbox" :disabled="!row.supported || importedKeys.has(row.upstream_model)" :aria-label="'导入 ' + row.upstream_model" /></td>
+            <td><input v-model="row.selected" type="checkbox" :disabled="importedKeys.has(row.upstream_model)" :aria-label="'导入 ' + row.upstream_model" /></td>
             <td><ElInput v-model="row.model" :disabled="!row.selected" /></td>
             <td class="key">{{ row.upstream_model }}
               <span v-if="importedKeys.has(row.upstream_model)" class="tag tag-unbound">本渠道已导入</span>
-              <span v-if="!row.supported" class="tag tag-unbound">暂不支持（视频类）</span></td>
-            <td><select v-model="row.app_code" class="field-select" :disabled="!row.selected" >
+              <span v-if="!row.supported" class="tag tag-unbound">自动识别暂不支持类型</span></td>
+            <td><select v-model="row.app_code" class="field-select" >
               <option v-for="app in apps" :key="app.value" :value="app.value">{{ app.label }}</option></select></td>
             <td><ElInput v-model.number="row.priority" type="number" :disabled="!row.selected" /></td>
             <td><ElInput v-model.number="row.weight" type="number" min="1" :disabled="!row.selected" /></td>

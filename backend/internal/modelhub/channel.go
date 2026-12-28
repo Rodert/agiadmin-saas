@@ -16,6 +16,10 @@ import (
 )
 
 var ErrInput = errors.New("invalid provider catalog input")
+
+// ErrVideoUnsupported: 视频应用尚未接通，类型选视频的模型明确拒绝导入，
+// 不静默改成对话；等视频应用接通后放开（2026-12-28 用户确认）。
+var ErrVideoUnsupported = errors.New("video app not supported yet")
 var decimalPattern = regexp.MustCompile(`^[0-9]{1,16}([.][0-9]{1,4})?$`)
 
 // Decimal accepts a JSON string or number for point prices.
@@ -270,6 +274,14 @@ func (in *SpecInput) normalize() error {
 	}
 	if in.AppCode == "" {
 		in.AppCode = "chat"
+	}
+	// 手动选择的类型以用户选择为准导入；视频应用未接通时明确拒绝，
+	// 不静默改成对话。其他未知类型同样拒绝。
+	if in.AppCode == "video" {
+		return ErrVideoUnsupported
+	}
+	if in.AppCode != "chat" && in.AppCode != "image" {
+		return ErrInput
 	}
 	in.Capability = in.AppCode
 	if in.Priority == nil {

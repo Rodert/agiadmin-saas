@@ -84,3 +84,21 @@ func TestLookupModelCatalog(t *testing.T) {
 		t.Errorf("catalog too small: %d entries", len(ModelCatalog()))
 	}
 }
+
+// 手动选视频明确拒绝导入，不静默改成对话；对话/生图以用户选择为准。
+func TestSpecInputVideoRejected(t *testing.T) {
+	video := SpecInput{PublicModel: "sora-2", AppCode: "video"}
+	if err := video.normalize(); err != ErrVideoUnsupported {
+		t.Errorf("video normalize err = %v want ErrVideoUnsupported", err)
+	}
+	for _, app := range []string{"chat", "image"} {
+		in := SpecInput{PublicModel: "some-model", AppCode: app}
+		if err := in.normalize(); err != nil || in.AppCode != app {
+			t.Errorf("%s normalize = %v, app=%s", app, err, in.AppCode)
+		}
+	}
+	unknown := SpecInput{PublicModel: "x", AppCode: "audio"}
+	if err := unknown.normalize(); err != ErrInput {
+		t.Errorf("audio normalize err = %v want ErrInput", err)
+	}
+}

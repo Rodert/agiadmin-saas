@@ -24,9 +24,9 @@ func TestClassifyModelByName(t *testing.T) {
 		{"cogview-4", "image", true},
 		{"claude-sonnet-5", "chat", true},
 		{"deepseek-chat", "chat", true},
-		{"sora-2", "chat", false},
-		{"veo-3", "chat", false},
-		{"kling-v2", "chat", false},
+		{"sora-2", "video", false},
+		{"veo-3", "video", false},
+		{"kling-v2", "video", false},
 	}
 	for _, c := range cases {
 		appCode, supported := classifyModel(c.id, nil)
@@ -70,7 +70,7 @@ func TestParseUpstreamModelsClassification(t *testing.T) {
 		"custom-x":         {"image", true},
 		"multi-y":          {"chat", true},
 		"gen-z":            {"image", true},
-		"sora-2":           {"chat", false},
+		"sora-2":           {"video", false},
 		"bare-image-model": {"image", true},
 	}
 	if len(models) != len(want) {

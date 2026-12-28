@@ -21,9 +21,11 @@ func classifyModel(id string, metadata []string) (string, bool) {
 		switch {
 		case h == "":
 			continue
-		case strings.Contains(h, "video") || strings.Contains(h, "audio") ||
-			strings.Contains(h, "embedding") || strings.Contains(h, "rerank") ||
-			strings.Contains(h, "speech") || strings.Contains(h, "transcription"):
+		case strings.Contains(h, "video"):
+			return "video", false
+		case strings.Contains(h, "audio") || strings.Contains(h, "embedding") ||
+			strings.Contains(h, "rerank") || strings.Contains(h, "speech") ||
+			strings.Contains(h, "transcription"):
 			return "chat", false
 		case strings.Contains(h, "image") || strings.Contains(h, "text-to-image") || h == "t2i":
 			return "image", true
@@ -35,7 +37,9 @@ func classifyModel(id string, metadata []string) (string, bool) {
 		if entry.Supported {
 			return entry.AppType, true
 		}
-		return "chat", false
+		// 视频等暂不支持类型回实际类型作弹窗初始值，用户可逐行改；
+		// 改成对话/生图以用户选择为准，仍选视频则导入时明确拦截。
+		return entry.AppType, false
 	}
 	return "chat", true
 }

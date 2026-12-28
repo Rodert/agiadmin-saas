@@ -35,6 +35,7 @@ const codeMessages = {
   upstream_pricing_unavailable: '同步不到上游价格：该渠道没有定价接口（官方直连不支持同步），请手工填写供货价。',
   upstream_unreachable: '上游不可达，请检查渠道地址后重试。',
   upstream_unavailable: '上游渠道暂时不可用，请稍后重试。',
+  video_not_supported: '视频应用暂不支持：类型选视频的模型不能导入，请改成对话或生图后再导入。',
   invalid_api_key: 'API Key 无效，请检查渠道密钥。',
 }
 

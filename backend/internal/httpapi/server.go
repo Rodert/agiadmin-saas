@@ -154,6 +154,8 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		code, msg = 409, "domain_taken"
 	case errors.Is(err, tenant.ErrDomainNotBound):
 		code, msg = 403, "domain_not_bound"
+	case errors.Is(err, modelhub.ErrVideoUnsupported):
+		code, msg = 400, "video_not_supported"
 	case errors.Is(err, modelhub.ErrSecretMissing):
 		code, msg = 400, "channel_secret_missing"
 	case errors.Is(err, modelhub.ErrPricingUnavailable):
