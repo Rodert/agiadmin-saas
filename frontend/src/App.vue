@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElButton, ElInput } from 'element-plus'
-import { base, changeInitialPassword, entry, loadEntry, pendingChange, restoreSession, restoringSession, session, signIn, signOut } from './admin'
+import { base, changeInitialPassword, entry, loadEntry, management, pendingChange, restoreSession, restoringSession, session, signIn, signOut } from './admin'
 import AdminLayout from './layout/AdminLayout.vue'
 import UserApp from './views/UserApp.vue'
 
@@ -17,6 +17,7 @@ const nextPassword = ref('')
 const confirmPassword = ref('')
 const error = ref('')
 const bootError = ref('')
+const appVersion = ref('')
 const supported = ['platform', 'tenant'].includes(entry)
 const areaName = entry === 'platform' ? '平台后台' : '租户后台'
 const menuItems = computed(() => session.value?.items || [])
@@ -27,6 +28,13 @@ watch([session, () => route.path], () => {
   if (session.value && [base, base + '/'].includes(route.path)) {
     const first = flatItems.value[0]
     if (first) router.replace(base + '/' + first.key)
+  }
+})
+watch(session, async value => {
+  // Both backends show the running version; only the platform backend
+  // has the system-update page.
+  if (value && !appVersion.value) {
+    try { appVersion.value = (await management('version')).version } catch { /* version is informational */ }
   }
 })
 watch([site, selected], () => {
@@ -78,7 +86,7 @@ function enterTenant() {
 <template>
   <UserApp v-if="route.path.endsWith('/app')" />
   <AdminLayout v-else-if="session" :name="site?.name || areaName" :area="areaName" :account="session.account"
-    :items="menuItems" :base="base" :title="selected?.label || '页面不可用'" @logout="signOut">
+    :items="menuItems" :base="base" :version="appVersion" :title="selected?.label || '页面不可用'" @logout="signOut">
     <RouterView v-if="selected" :key="selected.key" :scope="entry" @brand-updated="name => { if (site) site.name = name }" />
     <div v-else class="panel">请从菜单选择当前账号可访问的页面。</div>
   </AdminLayout>

@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElButton } from 'element-plus'
-const props = defineProps({ name: String, area: String, account: String, items: Array, base: String, title: String })
+const props = defineProps({ name: String, area: String, account: String, version: String, items: Array, base: String, title: String })
 defineEmits(['logout'])
 const route = useRoute()
 // Groups start collapsed; the group holding the current page opens itself.
@@ -36,6 +36,7 @@ function toggle(key) {
           <RouterLink v-else :to="base + '/' + item.key">{{ item.label }}</RouterLink>
         </template>
       </nav>
+      <div v-if="version" class="version">版本 {{ version }}</div>
     </aside>
     <div class="workspace">
       <header>
@@ -51,6 +52,7 @@ function toggle(key) {
 .console { min-height: 100vh; display: grid; grid-template-columns: 216px minmax(0, 1fr); }
 aside { background: #16362d; color: white; padding: 28px 16px; }
 aside .brand, .site-name { margin: 0 12px; }
+.version { margin: 20px 12px 0; font-size: 12px; color: #8fb3a4; }
 .site-name { padding: 20px 0; font-size: 13px; color: #c0d5cc; overflow-wrap: anywhere; }
 nav { display: grid; gap: 6px; }
 nav a, .group-head { text-decoration: none; color: #d9e6df; padding: 12px 14px; border-radius: 6px; font-size: 14px; }
@@ -68,7 +70,8 @@ header { background: white; padding: 0 clamp(18px, 4vw, 48px); height: 62px; bor
   .console { display: block; }
   aside { padding: 14px 18px; }
   aside .brand, .site-name { margin: 0; }
-  .site-name { padding: 8px 0; }
+  .version { margin: 20px 12px 0; font-size: 12px; color: #8fb3a4; }
+.site-name { padding: 8px 0; }
   nav { display: flex; flex-wrap: wrap; }
   nav a, .group-head { padding: 8px 12px; }
   .group { flex-basis: 100%; }

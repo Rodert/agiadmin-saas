@@ -199,6 +199,7 @@ func (s *server) operations(mux routeRegistrar, platform bool) {
 		}
 		w.WriteHeader(204)
 	}))
+	s.updateRoutes(mux, platform, protect)
 	s.extendedAdmin(mux, platform, protect)
 	s.alertingRoutes(mux, platform, protect)
 	s.moderationRoutes(mux, platform, protect)

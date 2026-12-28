@@ -22,6 +22,7 @@ import (
 	"agiadmin/backend/internal/provider"
 	"agiadmin/backend/internal/system"
 	"agiadmin/backend/internal/tenant"
+	"agiadmin/backend/internal/updater"
 	"agiadmin/backend/internal/worker"
 	"agiadmin/backend/migrations"
 	"github.com/redis/go-redis/v9"
@@ -40,13 +41,16 @@ func main() {
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if len(args) == 0 {
-		return errors.New("usage: agiadmin migrate | serve | worker | create-tenant | create-platform-admin | enable-image | seed-demo")
+		return errors.New("usage: agiadmin migrate | serve | worker | updater | create-tenant | create-platform-admin | enable-image | seed-demo")
 	}
 	cmd := args[0]
 	switch cmd {
-	case "migrate", "serve", "worker", "create-tenant", "create-platform-admin", "enable-image", "seed-demo":
+	case "migrate", "serve", "worker", "updater", "create-tenant", "create-platform-admin", "enable-image", "seed-demo":
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
+	}
+	if cmd == "updater" {
+		return updater.Run(ctx, logger)
 	}
 	cfg, err := config.Database()
 	if err != nil {

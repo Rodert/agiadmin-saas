@@ -1,7 +1,7 @@
 # 生产部署
 
 ## 组件
-- MySQL 8、Redis 7、Go API、Go Worker、Vue 静态前端、HTTPS 反向代理。
+- MySQL 8、Redis 7、Go API、Go Worker、Vue 静态前端、updater 更新服务、HTTPS 反向代理。所有容器日志统一上限 100MB（json-file，25m×4 自动轮转），旧容器重建后生效。
 - 租户域名与平台域名都指向反向代理；代理必须保留原始 `Host`，并转发 `/v1/*`、`/t/{id}/v1/*` 到 API。域名强制绑定：租户须绑定平台二级域名或已验自有域名才对外服务，本地 localhost 豁免。
 - 本地 Compose 宿主机端口统一从 10010 起：前端 10010、API 10011、MySQL 10012、Redis 10013。
 - 前端构建产物部署到静态目录，`/platform`、`/tenant`、`/app` 及子路径回退到 `index.html`。
@@ -31,3 +31,10 @@
 - 每日备份 MySQL 并定期恢复演练。资产转存/OSS 清理当前未接线（见 [business-logic.md](business-logic.md)），生图结果只登记上游地址，不要把 OSS 当已上线备份对象。
 - 监控 API/Worker 健康、任务 dead/unknown、支付回调失败（无自动查单补偿调度，回调丢失需人工核对）、供货积分低水位。存储 `used_bytes` 当前不随生成更新，不能作真实用量监控。
 - 日志不得记录密码、API Key、支付密钥或完整提示词。
+
+## 一键更新与回退
+
+- 平台后台「系统更新」页完成检测、拉镜像、倒计时重启、备份、迁移、重建、健康检查与自动回退；保留最近 3 个版本镜像（本地 `rollback-<版本>` 标签）可手动回退。
+- `updater` 是唯一挂载宿主机 Docker socket 的容器（等同宿主机 root 权限），复用后端镜像以 `updater` 命令运行，只执行固定更新动作；端口不映射宿主机，API 以 `UPDATER_TOKEN` 调用，生产必须在 `.env` 改掉默认令牌。
+- 更新前自动 `mysqldump` 到 `backup_data` 数据卷，备份失败中止更新。数据库迁移必须向后兼容；回退只回退镜像、不自动回滚数据库，备份文件保留供人工恢复。
+- 通道：`UPDATE_CHANNEL=stable` 检测 GHCR 最高 `vX.Y.Z` 正式标签；`test` 按 test 镜像摘要检测。正式起始版本号未定前，stable 通道显示尚未发布正式版本。

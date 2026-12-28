@@ -30,7 +30,7 @@ cd agiadmin-saas
 docker compose up -d --build
 ```
 
-Compose 会依次启动 MySQL、Redis、迁移、初始化种子（`init` 服务）、API、Worker 和前端。所有环境变量都有默认值，`.env` 只是可选覆盖（改端口、密码、密钥等）。
+Compose 会依次启动 MySQL、Redis、迁移、初始化种子（`init` 服务）、API、Worker、前端和更新服务（`updater`）。所有容器日志统一上限 100MB（json-file，25m×4 自动轮转）；已在运行的旧容器需重建后才生效。所有环境变量都有默认值，`.env` 只是可选覆盖（改端口、密码、密钥等）。
 
 | 入口 | 地址 | 初始账号 | 初始密码 |
 | --- | --- | --- | --- |
@@ -149,3 +149,9 @@ git push origin v<起始版本>
 docker pull ghcr.io/rodert/agiadmin-saas-backend:test
 docker pull ghcr.io/rodert/agiadmin-saas-frontend:test
 ```
+
+## 一键更新
+
+平台后台「系统设置 → 系统更新」：检测新版 → 点「一键更新」拉取镜像 → 点「立即更新并重启」（5 秒倒计时可取消）→ 自动备份数据库、执行迁移、重建容器、健康检查，失败自动回退。保留最近 3 个版本可手动回退；回退只回退程序镜像，不自动回滚数据库（备份保存在 `backup_data` 数据卷，可人工恢复）。租户后台只显示当前版本号。
+
+更新由独立 `updater` 容器执行（复用后端镜像、命令 `updater`，是唯一挂载宿主机 Docker socket 的服务，端口不映射到宿主机，与 API 用 `UPDATER_TOKEN` 内部令牌鉴权，生产必须改掉默认值）。通道由 `UPDATE_CHANNEL` 控制：正式版 compose 默认 `stable`（检测 GHCR 最高 `vX.Y.Z` 标签），测试版 compose 默认 `test`（按 test 镜像摘要判断新版）。

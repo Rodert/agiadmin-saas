@@ -11,11 +11,21 @@ services:
     volumes:
     - mysql_data:/var/lib/mysql
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "25m"
+        max-file: "4"
   redis:
     image: redis:7
     ports:
     - 127.0.0.1:${REDIS_PORT:-10013}:6379
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "25m"
+        max-file: "4"
   migrate:
     image: ghcr.io/rodert/agiadmin-saas-backend:test
     command:
@@ -28,6 +38,11 @@ services:
     depends_on:
     - mysql
     restart: on-failure
+    logging:
+      driver: json-file
+      options:
+        max-size: "25m"
+        max-file: "4"
   init:
     image: ghcr.io/rodert/agiadmin-saas-backend:test
     command:
@@ -41,6 +56,11 @@ services:
     depends_on:
     - migrate
     restart: on-failure
+    logging:
+      driver: json-file
+      options:
+        max-size: "25m"
+        max-file: "4"
   api:
     image: ghcr.io/rodert/agiadmin-saas-backend:test
     command:
@@ -53,6 +73,9 @@ services:
       REDIS_HOST: redis
       HTTP_ADDR: 0.0.0.0:8080
       PLATFORM_HOST: ${PLATFORM_HOST:-localhost}
+      APP_VERSION: test
+      UPDATER_URL: http://updater:8090
+      UPDATER_TOKEN: ${UPDATER_TOKEN:-local-updater-token-change-me}
       TOKEN_SECRET: ${TOKEN_SECRET:-agiadmin-dev-token-secret-change-me}
     ports:
     - 127.0.0.1:${API_PORT:-10011}:8080
@@ -60,6 +83,11 @@ services:
     - init
     - redis
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "25m"
+        max-file: "4"
   worker:
     image: ghcr.io/rodert/agiadmin-saas-backend:test
     command:
@@ -68,6 +96,11 @@ services:
     depends_on:
     - init
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "25m"
+        max-file: "4"
   frontend:
     image: ghcr.io/rodert/agiadmin-saas-frontend:test
     ports:
@@ -75,5 +108,29 @@ services:
     depends_on:
     - api
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "25m"
+        max-file: "4"
+  updater:
+    image: ghcr.io/rodert/agiadmin-saas-backend:test
+    command:
+    - updater
+    user: "0:0"
+    environment:
+      APP_VERSION: test
+      UPDATE_CHANNEL: ${UPDATE_CHANNEL:-test}
+      UPDATER_TOKEN: ${UPDATER_TOKEN:-local-updater-token-change-me}
+    volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    - backup_data:/backups
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "25m"
+        max-file: "4"
 volumes:
   mysql_data: null
+  backup_data: null

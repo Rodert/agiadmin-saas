@@ -19,6 +19,7 @@ import Channels from './views/Channels.vue'
 import CallLogs from './views/CallLogs.vue'
 import RedemptionCodes from './views/RedemptionCodes.vue'
 import Moderation from './views/Moderation.vue'
+import SystemUpdate from './views/SystemUpdate.vue'
 import 'element-plus/es/components/button/style/css'
 import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/table/style/css'
@@ -41,6 +42,7 @@ const router = createRouter({
     { path: sitePrefix + '/:scope(platform|tenant)/redemption-codes', component: RedemptionCodes, props: route => ({ scope: route.params.scope }) },
     { path: sitePrefix + '/:scope(platform|tenant)/call-logs', component: CallLogs, props: route => ({ scope: route.params.scope }) },
     { path: sitePrefix + '/platform/moderation', component: Moderation },
+    { path: sitePrefix + '/platform/system-update', component: SystemUpdate },
     { path: sitePrefix + '/tenant/users', component: Directory, props: { kind: 'users' } },
     { path: sitePrefix + '/:scope(platform|tenant)/admins', component: Directory, props: { kind: 'admins' } },
     { path: sitePrefix + '/tenant/site-settings', component: SiteSettings },
