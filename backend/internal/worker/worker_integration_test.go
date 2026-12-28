@@ -93,7 +93,7 @@ func TestDemoWorkerSettlesTaskAndStoresResult(t *testing.T) {
 	}))
 	defer storageServer.Close()
 	tokenKey := []byte("integration-token-key-0123456789ab")
-	if err := tenantstorage.Save(ctx, db, site.ID, tenantstorageConfig(storageServer.URL), tokenKey); err != nil {
+	if err := tenantstorage.Save(ctx, db, site.ID, tenantstorageConfig(storageServer.URL), 0, 30, tokenKey); err != nil {
 		t.Fatal(err)
 	}
 	user, err := identity.Register(ctx, db, site.ID, "buyer@test.com", "integration-pass")

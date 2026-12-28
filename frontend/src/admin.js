@@ -54,6 +54,8 @@ export function classifyError(status, code = '') {
 
 function readableError(status, data) {
   const code = typeof data?.error === 'string' ? data.error : ''
+  if (code === 'storage_test_failed' && typeof data?.message === 'string' && data.message) return data.message
+  if (code === 'invalid_storage_config' && typeof data?.message === 'string' && data.message) return '存储配置不合法：' + data.message
   if (codeMessages[code]) return codeMessages[code]
   // A Chinese message from the backend is already readable.
   const message = typeof data?.message === 'string' ? data.message : ''

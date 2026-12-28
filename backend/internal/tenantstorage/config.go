@@ -98,24 +98,25 @@ func IsConfigured(ctx context.Context, db *gorm.DB, tenantID int64) (bool, error
 	return cfg.Configured(), nil
 }
 
-// Save upserts the object storage fields, encrypting the secret. The
-// quota/retention counters on the same row are left untouched. The
-// caller merges "keep existing secret/access key" semantics before
-// calling: Save stores exactly what it is given.
-func Save(ctx context.Context, db *gorm.DB, tenantID int64, cfg objectstorage.Config, tokenKey []byte) error {
+// Save upserts the object storage fields plus quota/retention,
+// encrypting the secret. Used bytes on the same row are left
+// untouched. The caller merges "keep existing secret/access key"
+// semantics before calling: Save stores exactly what it is given.
+func Save(ctx context.Context, db *gorm.DB, tenantID int64, cfg objectstorage.Config, quotaBytes int64, retentionDays int, tokenKey []byte) error {
 	cfg = cfg.Normalize()
 	cipherText, err := EncryptSecret(tokenKey, cfg.SecretAccessKey)
 	if err != nil {
 		return err
 	}
 	return db.WithContext(ctx).Exec(`INSERT INTO tenant_storage_config
- (tenant_id,provider,endpoint,bucket,access_key_id,secret_cipher,public_base_url,region,path_style)
- VALUES (?,?,?,?,?,?,?,?,?)
+ (tenant_id,provider,endpoint,bucket,access_key_id,secret_cipher,public_base_url,region,path_style,quota_bytes,retention_days)
+ VALUES (?,?,?,?,?,?,?,?,?,?,?)
  ON DUPLICATE KEY UPDATE provider=VALUES(provider),endpoint=VALUES(endpoint),bucket=VALUES(bucket),
   access_key_id=VALUES(access_key_id),secret_cipher=VALUES(secret_cipher),
-  public_base_url=VALUES(public_base_url),region=VALUES(region),path_style=VALUES(path_style)`,
+  public_base_url=VALUES(public_base_url),region=VALUES(region),path_style=VALUES(path_style),
+  quota_bytes=VALUES(quota_bytes),retention_days=VALUES(retention_days)`,
 		tenantID, cfg.Provider, cfg.Endpoint, cfg.Bucket, cfg.AccessKeyID, cipherText,
-		cfg.PublicBaseURL, cfg.Region, cfg.PathStyle).Error
+		cfg.PublicBaseURL, cfg.Region, cfg.PathStyle, quotaBytes, retentionDays).Error
 }
 
 // Clear removes the object storage credentials, returning the tenant

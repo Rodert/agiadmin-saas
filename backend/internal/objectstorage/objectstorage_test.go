@@ -3,6 +3,7 @@ package objectstorage
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -219,5 +220,43 @@ func TestFetchOutput(t *testing.T) {
 	data, contentType, err = FetchOutput(context.Background(), "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte("x")))
 	if err != nil || string(data) != "x" || contentType != "image/png" {
 		t.Fatalf("fetch data URL = %q %q %v", data, contentType, err)
+	}
+}
+
+// The connection probe must stay within object-level permissions:
+// PUT + DELETE only, never HEAD/List bucket operations that an R2
+// object-scoped token cannot perform.
+func TestTestConnectionUsesObjectLevelProbeOnly(t *testing.T) {
+	var methods []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	cfg := Config{Provider: ProviderS3, Endpoint: srv.URL, Bucket: "images",
+		AccessKeyID: "ak", SecretAccessKey: "sk", PathStyle: true}
+	if err := NewClient(cfg).TestConnection(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(methods) != 2 || methods[0] != http.MethodPut || methods[1] != http.MethodDelete {
+		t.Fatalf("probe methods = %v, want [PUT DELETE]", methods)
+	}
+}
+
+func TestStatusErrorParsesS3ErrorCode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>denied</Message></Error>`))
+	}))
+	defer srv.Close()
+	cfg := Config{Provider: ProviderS3, Endpoint: srv.URL, Bucket: "images",
+		AccessKeyID: "ak", SecretAccessKey: "sk", PathStyle: true}
+	err := NewClient(cfg).TestConnection(context.Background())
+	var statusErr *StatusError
+	if !errors.As(err, &statusErr) || statusErr.Status != 403 || statusErr.Code != "AccessDenied" {
+		t.Fatalf("err = %v, want 403 AccessDenied", err)
+	}
+	if strings.Contains(err.Error(), "sk") && !strings.Contains(err.Error(), "AccessDenied") {
+		t.Fatalf("error leaks secret: %v", err)
 	}
 }

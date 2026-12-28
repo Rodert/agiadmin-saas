@@ -36,8 +36,8 @@ const normalizeProvider = (value) => {
   return 'r2'
 }
 const templates = {
-  r2: { endpoint: '', endpointPlaceholder: 'https://<account_id>.r2.cloudflarestorage.com', region: 'auto', pathStyle: false,
-    hint: 'R2：在 Cloudflare 控制台 R2 里建桶并创建 API 令牌，endpoint 把 <account_id> 换成你的账户 ID，region 填 auto，路径风格保持关闭。' },
+  r2: { endpoint: '', endpointPlaceholder: 'https://<account_id>.r2.cloudflarestorage.com', region: 'auto', pathStyle: true,
+    hint: 'R2：在 Cloudflare 控制台 R2 里建桶并创建 API 令牌，endpoint 把 <account_id> 换成你的账户 ID（不要带桶名），region 填 auto，路径风格保持打开，公开访问域名必填（桶的自定义域名或 r2.dev 地址）。' },
   oss: { endpoint: '', endpointPlaceholder: 'https://oss-cn-hangzhou.aliyuncs.com', region: 'cn-hangzhou', pathStyle: false,
     hint: '阿里云 OSS：endpoint 形如 https://oss-cn-hangzhou.aliyuncs.com（换成桶所在地域），region 填 cn-hangzhou 这类地域代码。' },
   s3: { endpoint: '', endpointPlaceholder: 'https://s3.<region>.amazonaws.com', region: '', pathStyle: false,
@@ -97,7 +97,7 @@ async function loadConfig() {
       path_style: !!data.path_style,
       retention_days: data.retention_days || 30,
     }
-    // 未配置过：按 R2 默认模板预填（region=auto、路径风格关）。
+    // 未配置过：按 R2 默认模板预填（region=auto、路径风格开）。
     if (!configured.value) applyTemplate(form.value.provider, { onlyEmpty: false })
     secret.value = ''
   } catch (e) { configError.value = e.message }
@@ -125,6 +125,7 @@ function validate() {
   if (!form.value.bucket.trim()) return '请填写存储桶（Bucket）名称。'
   if (!form.value.access_key_id.trim()) return '请填写 Access Key ID。'
   if (!secretConfigured.value && !secret.value) return '首次配置请填写 Secret Access Key。'
+  if (form.value.provider === 'r2' && !form.value.public_base_url.trim()) return 'R2 必须填写公开访问域名（桶的自定义域名或 r2.dev 地址），否则生成的图片打不开。'
   return ''
 }
 
@@ -209,7 +210,7 @@ onMounted(() => { isTenant.value ? loadConfig() : load() })
   <!-- 租户后台：本站对象存储配置（可编辑） -->
   <section v-if="isTenant" class="panel form-panel">
     <div class="panel-head">
-      <p>生成图片不存数据库，存到本站自己的对象存储。未配置存储时本站不能生图。</p>
+      <p>生成图片不存数据库，存到本站自己的对象存储。配置保存后长期生效，刷新页面会回显已存配置，随时可以修改再保存；Secret 不回显，留空表示保留已存密钥，填新值则更换。未配置存储时本站不能生图。</p>
       <ElButton :loading="configLoading" @click="loadConfig">刷新</ElButton>
     </div>
     <p v-if="configError" role="alert" class="error">{{ configError }}</p>
@@ -239,12 +240,12 @@ onMounted(() => { isTenant.value ? loadConfig() : load() })
           :placeholder="secretConfigured ? '已配置（不回显），留空表示不修改' : '首次配置必填，保存后不回显'" maxlength="512" />
         <label for="storage-region">Region<HelpTip text-key="storage.region" /></label>
         <ElInput id="storage-region" v-model="form.region" :placeholder="form.provider === 'r2' ? 'auto' : form.provider === 'oss' ? 'cn-hangzhou' : '服务商给的 region'" maxlength="64" />
-        <label for="storage-public-url">公开访问域名（选填）<HelpTip text-key="storage.publicBaseUrl" /></label>
-        <ElInput id="storage-public-url" v-model="form.public_base_url" placeholder="例：https://img.example.com，留空则用签名地址" maxlength="255" />
+        <label for="storage-public-url">公开访问域名{{ form.provider === 'r2' ? '（R2 必填）' : '（选填）' }}<HelpTip text-key="storage.publicBaseUrl" /></label>
+        <ElInput id="storage-public-url" v-model="form.public_base_url" :placeholder="form.provider === 'r2' ? '例：https://pub-xxxx.r2.dev 或绑定桶的自定义域名' : '例：https://img.example.com，留空则按 endpoint 推导'" maxlength="255" />
 
         <div class="setting-row">
           <div><strong>路径风格 Path Style<HelpTip text-key="storage.pathStyle" /></strong>
-            <p>R2 / OSS 保持关闭；自建 MinIO 等 S3 兼容存储通常需要打开。</p></div>
+            <p>R2 保持打开；OSS 保持关闭；自建 MinIO 等 S3 兼容存储通常需要打开。</p></div>
           <ElSwitch v-model="form.path_style" aria-label="路径风格" />
         </div>
 

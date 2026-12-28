@@ -34,6 +34,8 @@ type storageConfigInput struct {
 	PublicBaseURL   string `json:"public_base_url"`
 	Region          string `json:"region"`
 	PathStyle       bool   `json:"path_style"`
+	QuotaBytes      int64  `json:"quota_bytes"`
+	RetentionDays   int    `json:"retention_days"`
 }
 
 // cleared reports the explicit "remove my storage config" form: no
@@ -74,6 +76,7 @@ func storageConfigView(cfg tenantstorage.Config) map[string]any {
 		"provider":          cfg.Provider,
 		"endpoint":          cfg.Endpoint,
 		"bucket":            cfg.Bucket,
+		"access_key_id":     cfg.AccessKeyID,
 		"access_key_masked": tenantstorage.MaskSecret(cfg.AccessKeyID),
 		"secret_configured": cfg.SecretConfigured,
 		"public_base_url":   cfg.PublicBaseURL,
@@ -122,7 +125,11 @@ func (s *server) saveStorageConfig(w http.ResponseWriter, r *http.Request, scope
 		reply(w, 400, map[string]string{"error": "invalid_storage_config", "message": err.Error()})
 		return
 	}
-	if err := tenantstorage.Save(r.Context(), s.db, scopeID, cfg, s.cfg.TokenKey); err != nil {
+	if in.QuotaBytes < 0 || in.RetentionDays < 0 {
+		reply(w, 400, map[string]string{"error": "invalid_storage_config", "message": "quota_bytes and retention_days must not be negative"})
+		return
+	}
+	if err := tenantstorage.Save(r.Context(), s.db, scopeID, cfg, in.QuotaBytes, in.RetentionDays, s.cfg.TokenKey); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -135,7 +142,7 @@ func (s *server) saveStorageConfig(w http.ResponseWriter, r *http.Request, scope
 }
 
 // testStorageConfig probes the submitted (or, for empty credential
-// fields, stored) config with a write-HEAD-delete round trip. An
+// fields, stored) config with a write-delete round trip. An
 // empty body tests the stored config as-is.
 func (s *server) testStorageConfig(w http.ResponseWriter, r *http.Request, scopeID int64, _ adminActor) {
 	var in storageConfigInput
@@ -161,7 +168,7 @@ func (s *server) testStorageConfig(w http.ResponseWriter, r *http.Request, scope
 		var statusErr *objectstorage.StatusError
 		if errors.As(err, &statusErr) {
 			reply(w, 400, map[string]any{
-				"error": "storage_test_failed", "message": statusErr.Error(), "status": statusErr.Status,
+				"error": "storage_test_failed", "message": statusErr.Error(), "status": statusErr.Status, "code": statusErr.Code,
 			})
 			return
 		}

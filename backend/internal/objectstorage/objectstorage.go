@@ -223,9 +223,12 @@ func (cl *Client) Delete(ctx context.Context, key string) error {
 	return cl.do(ctx, http.MethodDelete, key, nil, "")
 }
 
-// TestConnection writes a small probe object, HEADs it and deletes
-// it, proving credentials, bucket and both write and delete rights.
-// The probe key is random so concurrent tests never collide.
+// TestConnection writes a small probe object and deletes it,
+// proving credentials, bucket and both write and delete rights with
+// exactly the object-level permissions real uploads need (an R2
+// object-scoped token has no bucket-level HEAD/List rights, so the
+// probe must not use them). The probe key is random so concurrent
+// tests never collide.
 func (cl *Client) TestConnection(ctx context.Context) error {
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
@@ -235,28 +238,37 @@ func (cl *Client) TestConnection(ctx context.Context) error {
 	if _, err := cl.Upload(ctx, key, []byte("agiadmin object storage connection test\n"), "text/plain"); err != nil {
 		return err
 	}
-	exists, err := cl.Head(ctx, key)
-	if err == nil && !exists {
-		err = errors.New("probe object not visible after upload")
-	}
-	if delErr := cl.Delete(ctx, key); err == nil {
-		err = delErr
-	}
-	return err
+	return cl.Delete(ctx, key)
 }
 
 // StatusError is a non-2xx S3 response. Body is truncated and never
 // contains request credentials (S3 error bodies carry codes/messages).
 type StatusError struct {
 	Status int
-	Body   string
+	// Code is the S3 error code parsed from the XML body
+	// (e.g. SignatureDoesNotMatch, AccessDenied, NoSuchBucket).
+	Code string
+	Body string
 }
 
 func (e *StatusError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("object storage request failed with status %d (%s)", e.Status, e.Code)
+	}
 	if e.Body == "" {
 		return fmt.Sprintf("object storage request failed with status %d", e.Status)
 	}
 	return fmt.Sprintf("object storage request failed with status %d: %s", e.Status, e.Body)
+}
+
+// parseErrorCode extracts <Code>...</Code> from an S3 XML error body.
+func parseErrorCode(body string) string {
+	start := strings.Index(body, "<Code>")
+	end := strings.Index(body, "</Code>")
+	if start < 0 || end <= start {
+		return ""
+	}
+	return strings.TrimSpace(body[start+len("<Code>") : end])
 }
 
 func (cl *Client) do(ctx context.Context, method, key string, data []byte, contentType string) error {
@@ -293,7 +305,8 @@ func (cl *Client) do(ctx context.Context, method, key string, data []byte, conte
 		return nil
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-	return &StatusError{Status: resp.StatusCode, Body: strings.TrimSpace(string(raw))}
+	errBody := strings.TrimSpace(string(raw))
+	return &StatusError{Status: resp.StatusCode, Code: parseErrorCode(errBody), Body: errBody}
 }
 
 // signRequest applies AWS Signature Version 4 header signing for the
@@ -313,7 +326,9 @@ func signRequest(req *http.Request, cfg Config, payload []byte, now time.Time) {
 	}
 	var canonicalHeaders strings.Builder
 	for _, name := range signed {
-		value := req.Host
+		// req.Host is empty for client requests; the Host header sent
+		// on the wire is req.URL.Host, and that is what must be signed.
+		value := req.URL.Host
 		if name != "host" {
 			value = strings.TrimSpace(req.Header.Get(name))
 		}
