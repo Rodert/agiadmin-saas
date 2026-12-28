@@ -141,7 +141,9 @@ onMounted(() => { load(); loadRecords() })
       <div class="actions"><ElButton type="primary" :loading="busy" @click="savePlan">保存会员计划</ElButton></div>
     </template>
 
-    <h3>上分记录</h3>
+  </section>
+  <section class="panel record-panel">
+    <h2>上分记录</h2>
     <CrudTable :rows="supplyRows" row-key="id" empty-text="暂无上分记录" :columns="[
       { prop: 'purchase_no', label: '单号' }, { prop: 'tenantLabel', label: '租户' },
       { prop: 'amountLabel', label: '金额' }, { prop: 'points', label: '供货积分' },
@@ -151,7 +153,9 @@ onMounted(() => { load(); loadRecords() })
       <PageSizeSelect v-model="supplySize" @change="supplyPage = 1; loadRecords()" />
       <ElButton :disabled="supplyPage <= 1" @click="supplyPage--; loadRecords()">上一页</ElButton>
       <ElButton :disabled="supplyPage >= supplyPages" @click="supplyPage++; loadRecords()">下一页</ElButton></div>
-    <h3>年费记录</h3>
+  </section>
+  <section class="panel record-panel">
+    <h2>年费记录</h2>
     <CrudTable :rows="feeRows" row-key="id" empty-text="暂无年费记录" :columns="[
       { prop: 'tenantLabel', label: '租户' }, { prop: 'amountLabel', label: '金额' },
       { prop: 'rangeLabel', label: '起止时间' }, { prop: 'status', label: '状态' },
@@ -169,5 +173,6 @@ onMounted(() => { load(); loadRecords() })
 .form-grid label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
 .actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
 .muted { color: #586b65; }
+.record-panel { margin-top: 16px; }
 pre { white-space: pre-wrap; }
 </style>
