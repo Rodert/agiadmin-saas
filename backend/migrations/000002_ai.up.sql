@@ -255,7 +255,7 @@ CREATE TABLE `task_asset` (
     `user_id` BIGINT NOT NULL,
     `consumption_id` BIGINT NOT NULL,
     `output_key` VARCHAR(128) NOT NULL,
-    `source_url` TEXT NULL,
+    `source_url` MEDIUMTEXT NULL,
     `url_expires_at` DATETIME(6) NULL,
     `object_key` VARCHAR(255) NOT NULL,
     `transfer_status` VARCHAR(24) NOT NULL DEFAULT 'pending',
