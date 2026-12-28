@@ -204,6 +204,14 @@
 - 验证：`go vet ./...`、`go test ./...`（含 updater 版本比较/保留 3 版本/状态机相关单测与 OpenAPI 路由核对）、前端 `npm run build` 通过。本机无 Docker daemon，容器重建/健康检查/自动回退全流程未真机验证，需用户本地拉新 test 镜像后按交付步骤验证。
 - 提交：`功能：平台一键更新、版本回退与容器日志上限`（本次提交）。
 
+### 2026-12-28 获取模型自动识别生图/对话
+
+- 变更：修复获取模型导入时应用类型全默认「对话」、生图模型需逐行手改的问题。后端 `fetch-models` 每个模型返回推断的 `app_code`（chat/image）与 `supported`：优先上游 `/v1/models` 元数据（type/capabilities/modalities/endpoints，兼容 New API 风格），无元数据按模型名关键词规则推断（image/dall-e/flux/imagen/seedream/即梦等，规则集中在 `modelhub/classify.go`）；视频类（sora/veo/kling/runway 等）标记 `supported=false`，前端弹窗禁用勾选并提示暂不支持。前端每行初始值用推断结果，仍可逐行改，顶部「默认应用/应用到已选」保留作批量覆盖。
+- 影响：接口/OpenAPI 新增字段（向后兼容）；无数据库/迁移变化；价格管理与计费逻辑不变。已导入且类型选错的模型需删除路由后重新导入。
+- 替代：无。
+- 验证：`go vet ./...`、`go test ./...`（含新增分类单测，覆盖 gpt-image-* 与 gpt-6.3-astra）、前端 `npm run build` 通过。真实上游渠道已由用户真机获取到 17 个模型，自动识别待用户一键更新后复验。
+- 提交：`修复：获取模型自动识别生图与对话模型`（本次提交）。
+
 ## 验证状态
 
 - 已验证：空库迁移与重复迁移幂等、核心业务冒烟、后端单元/集成测试、前端构建、浏览器逐页检查、真实用户 API 全链路、用户本地 Docker Compose 拉起 test 镜像。

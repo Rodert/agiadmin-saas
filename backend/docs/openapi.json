@@ -8473,7 +8473,7 @@
         ],
         "summary": "拉取上游模型列表",
         "operationId": "postV1AdminChannelsIdFetch-models",
-        "description": "权限键 channels-write。请求体可省略，或临时覆盖 endpoint/provider_type/secret 做保存前检查。上游失败 502。",
+        "description": "权限键 channels-write。请求体可省略，或临时覆盖 endpoint/provider_type/secret 做保存前检查。每个模型带推断的应用类型 app_code（chat/image，优先上游 type/capabilities/modalities 元数据，其次模型名规则）与 supported（视频类为 false，暂不支持导入）。上游失败 502。",
         "x-route-scopes": [
           "platform"
         ],
@@ -8545,6 +8545,18 @@
                           },
                           "owned_by": {
                             "type": "string"
+                          },
+                          "app_code": {
+                            "type": "string",
+                            "enum": [
+                              "chat",
+                              "image"
+                            ],
+                            "description": "推断的应用类型"
+                          },
+                          "supported": {
+                            "type": "boolean",
+                            "description": "false 表示暂不支持导入（如视频模型）"
                           }
                         }
                       }

@@ -175,7 +175,10 @@ async function fetchModels(channel) {
         // Fetching only lists models; nothing is pre-selected or imported
         // until the user checks rows and confirms the import.
         selected: false,
-        app_code: defaults.value.app_code,
+        // Pre-fill from the backend's inferred type (chat/image); the
+        // admin can still change each row or batch-apply the default.
+        app_code: ['chat', 'image'].includes(item?.app_code) ? item.app_code : defaults.value.app_code,
+        supported: item?.supported !== false,
         priority: defaults.value.priority, weight: defaults.value.weight,
       }
     }).filter(row => row.upstream_model)
@@ -193,10 +196,10 @@ function applyDefaults() {
   })
 }
 const setAllVisible = (value) => visibleFetched.value.forEach(row => {
-  if (!importedKeys.value.has(row.upstream_model)) row.selected = value
+  if (row.supported && !importedKeys.value.has(row.upstream_model)) row.selected = value
 })
 const invertVisible = () => visibleFetched.value.forEach(row => {
-  if (!importedKeys.value.has(row.upstream_model)) row.selected = !row.selected
+  if (row.supported && !importedKeys.value.has(row.upstream_model)) row.selected = !row.selected
 })
 
 async function importModels() {
@@ -402,16 +405,17 @@ onMounted(() => loadChannels(false))
       <label>权重<ElInput v-model.number="defaults.weight" type="number" min="1" /></label>
       <ElButton @click="applyDefaults">应用到已选</ElButton>
     </div>
-    <p class="muted small">导入只建立渠道与模型关系；供货价、零售价与计费模式在「价格管理」中按模型设置（一模型一份价）。</p>
+    <p class="muted small">应用类型已按上游元数据/模型名自动识别，可逐行修改；视频类模型暂不支持导入。导入只建立渠道与模型关系；供货价、零售价与计费模式在「价格管理」中按模型设置（一模型一份价）。</p>
     <div class="import-list">
       <table class="simple-table">
         <thead><tr><th></th><th>对外模型名（可改）</th><th>上游模型名（原名）</th><th>应用</th><th>优先级</th><th>权重</th></tr></thead>
         <tbody>
           <tr v-for="row in visibleFetched" :key="row.upstream_model">
-            <td><input v-model="row.selected" type="checkbox" :disabled="importedKeys.has(row.upstream_model)" :aria-label="'导入 ' + row.upstream_model" /></td>
+            <td><input v-model="row.selected" type="checkbox" :disabled="!row.supported || importedKeys.has(row.upstream_model)" :aria-label="'导入 ' + row.upstream_model" /></td>
             <td><ElInput v-model="row.model" :disabled="!row.selected" /></td>
             <td class="key">{{ row.upstream_model }}
-              <span v-if="importedKeys.has(row.upstream_model)" class="tag tag-unbound">本渠道已导入</span></td>
+              <span v-if="importedKeys.has(row.upstream_model)" class="tag tag-unbound">本渠道已导入</span>
+              <span v-if="!row.supported" class="tag tag-unbound">暂不支持（视频类）</span></td>
             <td><select v-model="row.app_code" class="field-select" :disabled="!row.selected" >
               <option v-for="app in apps" :key="app.value" :value="app.value">{{ app.label }}</option></select></td>
             <td><ElInput v-model.number="row.priority" type="number" :disabled="!row.selected" /></td>

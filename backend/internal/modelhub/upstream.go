@@ -35,6 +35,11 @@ type UpstreamModel struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name,omitempty"`
 	OwnedBy     string `json:"owned_by,omitempty"`
+	// AppCode is the inferred application ("chat" or "image") used to
+	// pre-fill the import dialog; Supported is false for video models,
+	// which this system cannot import yet.
+	AppCode   string `json:"app_code"`
+	Supported bool   `json:"supported"`
 }
 
 // FetchOptions optionally overrides the saved channel for a pre-save check.
@@ -75,28 +80,60 @@ func upstreamRequest(ctx context.Context, providerType, endpoint, secret string)
 
 func parseUpstreamModels(data []byte) ([]UpstreamModel, error) {
 	var envelope struct {
-		Data   []UpstreamModel `json:"data"`
-		Models []UpstreamModel `json:"models"`
+		Data   []json.RawMessage `json:"data"`
+		Models []json.RawMessage `json:"models"`
 	}
 	if json.Unmarshal(data, &envelope) == nil && (envelope.Data != nil || envelope.Models != nil) {
-		models := envelope.Data
-		if models == nil {
-			models = envelope.Models
+		raw := envelope.Data
+		if raw == nil {
+			raw = envelope.Models
 		}
-		return cleanModels(models), nil
+		return cleanModels(decodeUpstreamModels(raw)), nil
 	}
-	var list []UpstreamModel
-	if err := json.Unmarshal(data, &list); err != nil {
-		// Some relays return bare id strings.
-		var ids []string
-		if err := json.Unmarshal(data, &ids); err != nil {
-			return nil, ErrUpstream
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, ErrUpstream
+	}
+	return cleanModels(decodeUpstreamModels(raw)), nil
+}
+
+// decodeUpstreamModels accepts object entries (with optional type /
+// capability metadata) and bare id strings, and labels each model with
+// its inferred application type.
+func decodeUpstreamModels(raw []json.RawMessage) []UpstreamModel {
+	models := make([]UpstreamModel, 0, len(raw))
+	for _, item := range raw {
+		var id string
+		if json.Unmarshal(item, &id) == nil {
+			appCode, supported := classifyModel(id, nil)
+			models = append(models, UpstreamModel{ID: id, AppCode: appCode, Supported: supported})
+			continue
 		}
-		for _, id := range ids {
-			list = append(list, UpstreamModel{ID: id})
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(item, &fields) != nil {
+			continue
+		}
+		model := UpstreamModel{
+			ID:          rawString(fields, "id", "name", "model"),
+			DisplayName: rawString(fields, "display_name", "displayName"),
+			OwnedBy:     rawString(fields, "owned_by", "ownedBy"),
+		}
+		model.AppCode, model.Supported = classifyModel(model.ID, metadataHints(fields))
+		models = append(models, model)
+	}
+	return models
+}
+
+func rawString(fields map[string]json.RawMessage, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := fields[key]; ok {
+			var s string
+			if json.Unmarshal(value, &s) == nil && strings.TrimSpace(s) != "" {
+				return s
+			}
 		}
 	}
-	return cleanModels(list), nil
+	return ""
 }
 
 func cleanModels(models []UpstreamModel) []UpstreamModel {
